@@ -842,7 +842,7 @@ void main() {
       expect(code, 0);
       expect(
         errOut.toString(),
-        contains('Skipped exhausted pair(s) — retry them from the '
+        contains('Skipped exhausted pair(s). Retry them from the '
             'dashboard: hola [fr]'),
       );
       expect([for (final r in requests) r.url.path],
@@ -981,8 +981,8 @@ void main() {
       // (#1175) — three commands reporting one pair of fields with three
       // words was the defect.
       expect(out.toString(), contains('Published version 2026.08.11.1 '
-          '(2 keys) — 121 cell(s) refused by a gate, see the '
-          'warnings.'));
+          '(2 keys), but 121 cell(s) were refused by a gate (see the '
+          'warnings).'));
       expect(out.toString(), isNot(contains('translation(s) refused')));
     });
 
@@ -1673,7 +1673,7 @@ void main() {
       expect(out.toString(), contains('1 conflict(s): 1 overwritten'));
       expect(
         errOut.toString(),
-        contains('the catalog overwrites the project\'s value '
+        contains('The catalog overwrites the project\'s value '
             '(edited by a person, approved on 2026-08-17T15:31:22.000Z)'),
       );
       final sync = requests.firstWhere((r) => r.url.path.endsWith('/sync'));
@@ -1711,7 +1711,7 @@ void main() {
 
       expect(code, 0);
       final warnings = errOut.toString();
-      expect(warnings, contains('the overwrite did not land'));
+      expect(warnings, contains('The overwrite did not land'));
       expect(warnings, contains('instant.exit [en]'));
     });
 
@@ -1772,7 +1772,7 @@ void main() {
       expect(code, 0);
       final warnings = errOut.toString();
       expect(warnings, contains('Conflict: instant.exit [en]'));
-      expect(warnings, contains('kept the project\'s value'));
+      expect(warnings, contains('Kept the project\'s value'));
       expect('Conflict: instant.exit'.allMatches(warnings), hasLength(1));
     });
 
@@ -1822,7 +1822,7 @@ void main() {
       ).run(['--config', writeConfig(), 'sync', '--yes']);
 
       expect(code, 0);
-      expect(out.toString(), contains('4200 conflict(s) — first 50 listed'));
+      expect(out.toString(), contains('4200 conflict(s) (first 50 listed)'));
       expect(out.toString(), isNot(contains('50 conflict(s)')));
       expect(
         errOut.toString(),
@@ -2081,7 +2081,7 @@ void main() {
       for (final b in syncBodies()) {
         expect(b['pulledAt'], '2026-08-11T09:00:00.000Z');
       }
-      expect(errOut.toString(), contains("kept the project's source text"));
+      expect(errOut.toString(), contains("Kept the project's source text"));
     });
 
     test('an overwrite that did not land names a source a source too',
@@ -2125,8 +2125,8 @@ void main() {
       final warnings = errOut.toString();
       expect(
         warnings,
-        contains('the overwrite did not land (its entry failed; see the '
-            "warnings above); the project's source text still stands"),
+        contains('The overwrite did not land (its entry failed; see the '
+            "warnings above), so the project's source text still stands"),
       );
       expect(warnings, isNot(contains("the project's value still stands")));
     });
@@ -2214,9 +2214,9 @@ void main() {
 
       final warnings = errOut.toString();
       expect(warnings, contains('Conflict: hola [es]'));
-      expect(warnings, contains("kept the project's source text"));
+      expect(warnings, contains("Kept the project's source text"));
       expect(warnings, contains('edited by a person on 2026-08-20'));
-      expect(warnings, isNot(contains("kept the project's value")));
+      expect(warnings, isNot(contains("Kept the project's value")));
     });
   });
 
@@ -2451,7 +2451,7 @@ void main() {
           .firstWhere((l) => l.contains('Not in your catalog'));
       expect(line, contains("zh-hans (your catalog spells it 'zh')"));
       // `es-ar` is named bare — no parenthetical of any kind after it.
-      expect(line, contains('es-ar —'));
+      expect(line, contains('es-ar. '));
     });
 
     group('what the run plans for a language the catalog lacks (#744)', () {
@@ -2459,7 +2459,7 @@ void main() {
       // estimate" for every row, including a language the project already
       // holds whole, which the same preview prices at zero.
       const scratch = 'translated from scratch';
-      const nothing = 'this run has nothing to translate for these and they '
+      const nothing = 'This run has nothing to translate for these and they '
           'are not part of the estimate below.';
 
       Map<String, Object?> row(String lang, Object? planned,
@@ -2494,7 +2494,7 @@ void main() {
       test('a language with no planned pair is named without the claim',
           () async {
         expect(await preview([row('de', 0)]), 0);
-        expect(out.toString(), contains('Not in your catalog: de — $nothing'));
+        expect(out.toString(), contains('Not in your catalog: de. $nothing'));
         expect('$out$errOut', isNot(contains(scratch)));
         // Printed by the language line, so the generic printer must not
         // print the same row a second time under the server's wording.
@@ -2505,7 +2505,7 @@ void main() {
         expect(await preview([row('de', 3)]), 0);
         expect(
           errOut.toString(),
-          contains('Not in your catalog: de — these will be $scratch and are '
+          contains('Not in your catalog: de. These will be $scratch and are '
               'part of the estimate below.'),
         );
         expect('$out$errOut', isNot(contains('nothing to translate')));
@@ -2521,7 +2521,7 @@ void main() {
         // `contains` below pins which codes the line names and which it
         // leaves to the other one.
         final planned = lineWith(errOut, scratch);
-        expect(planned, contains('Not in your catalog: ja —'));
+        expect(planned, contains('Not in your catalog: ja. '));
         // No near spelling among the planned rows, so nothing to pay for by
         // mistake: the advice belongs to the other line.
         expect(planned, isNot(contains('your call')));
@@ -2530,7 +2530,7 @@ void main() {
         expect(
           held,
           contains('Not in your catalog: de, fr-ca (your catalog spells it '
-              "'fr') — $nothing"),
+              "'fr'). $nothing"),
         );
         expect(held, contains('your call'));
         // Nothing is being bought for these, so the line does not talk
@@ -2546,7 +2546,7 @@ void main() {
         ]);
         expect(lineWith(errOut, scratch), contains('before paying'));
         final held = lineWith(out, 'nothing to translate');
-        expect(held, contains('Not in your catalog: de —'));
+        expect(held, contains('Not in your catalog: de. '));
         expect(held, isNot(contains('your call')));
       });
 
@@ -2857,7 +2857,7 @@ void main() {
       // The first row explains, five more are named so they can be found,
       // and the tail is counted rather than dropped in silence.
       expect(printed.single, contains("Key 'k0' has a non-string value"));
-      expect(printed.single, contains('also on: k1, k2, k3, k4, k5 (+3 more)'));
+      expect(printed.single, contains('Also on: k1, k2, k3, k4, k5 (+3 more)'));
     });
 
     test('an informational classification goes to stdout, not the CI log',
@@ -3022,7 +3022,7 @@ void main() {
       expect(lines.any((l) => l.contains("Plural form 'one'")), isTrue);
       expect(lines.any((l) => l.contains("Plural form 'few'")), isTrue);
       // One key, so neither line borrows the other's key.
-      expect(lines.every((l) => !l.contains('also on')), isTrue);
+      expect(lines.every((l) => !l.contains('Also on')), isTrue);
     });
 
     // The defect the shape key exists for: the head message names the
@@ -3111,7 +3111,7 @@ void main() {
       expect(lines.any((l) => l.contains('dropped the rest')), isTrue);
       expect(lines.any((l) => l.contains('nothing is dropped')), isTrue);
       // Neither line borrows the other's key.
-      expect(lines.every((l) => !l.contains('also on')), isTrue);
+      expect(lines.every((l) => !l.contains('Also on')), isTrue);
     });
 
     // ...and the same is true AT THE CAP. Past `_maxNamedDiagnosticFields`
@@ -3256,7 +3256,7 @@ void main() {
           .split('\n')
           .singleWhere((l) => l.contains('further row(s)'));
       expect(overflow, contains('3 further row(s) under this code.'));
-      expect(overflow, contains('also on: ovf_a, ovf_b'));
+      expect(overflow, contains('Also on: ovf_a, ovf_b'));
       // Not a second count, and not a claim about rows it declines to
       // describe: "each with its own message" was false here — `ovf_a` brings
       // two rows and one wording.
@@ -3303,7 +3303,7 @@ void main() {
           .split('\n')
           .singleWhere((l) => l.contains('further row(s)'));
       expect(overflow, contains('8 further row(s) under this code.'));
-      expect(overflow, contains('also on: ovf0, ovf1, ovf2, ovf3, ovf4'));
+      expect(overflow, contains('Also on: ovf0, ovf1, ovf2, ovf3, ovf4'));
       expect(overflow, contains('(+3 more)'));
       // Every row is accounted for: 5 named + 3 counted = the 8 the head says.
       for (final k in const ['ovf5', 'ovf6', 'ovf7']) {
@@ -3371,7 +3371,7 @@ void main() {
           .where((l) => l.contains('SKIPPED_NON_STRING'))
           .toList();
       expect(lines, hasLength(1));
-      expect(lines.single, contains('also on: k1, k2'));
+      expect(lines.single, contains('Also on: k1, k2'));
     });
 
     // A row that is NEW on the real run and shares (code, field) with one the
@@ -3450,7 +3450,7 @@ void main() {
           .where((l) => l.contains('X_CODE'))
           .toList();
       expect(lines, hasLength(1));
-      expect(lines.single, contains('also on: k2'));
+      expect(lines.single, contains('Also on: k2'));
     });
 
     // #726 — the server now says WHICH language pass lost the string. Two
@@ -3490,7 +3490,7 @@ void main() {
           .where((l) => l.contains('PLURAL_SHAPE_MISMATCH'))
           .toList();
       expect(lines, hasLength(1));
-      expect(lines.single, contains('in: en, fr'));
+      expect(lines.single, contains('In: en, fr'));
     });
 
     test('a single target-only row names its language', () async {
@@ -3521,7 +3521,7 @@ void main() {
           .where((l) => l.contains('PLURAL_SHAPE_MISMATCH'))
           .toList();
       expect(lines, hasLength(1));
-      expect(lines.single, contains('in: fr'));
+      expect(lines.single, contains('In: fr'));
     });
 
     test('a row only the real run carries is not discarded against the preview',
@@ -3559,8 +3559,8 @@ void main() {
           .toList();
       // Two lines: the preview's `en` and the run's `fr`, each naming its own.
       expect(lines, hasLength(2));
-      expect(lines.first, contains('in: en'));
-      expect(lines.last, contains('in: fr'));
+      expect(lines.first, contains('In: en'));
+      expect(lines.last, contains('In: fr'));
     });
 
     // #1247 — the server lists 10 rows per (code, language) and counts the
@@ -3603,7 +3603,7 @@ void main() {
         expect(
           lines.last,
           'warning: PLURAL_SHAPE_MISMATCH: 78 more row(s) the server did not '
-          'list — in: en, fr.',
+          'list. In: en, fr.',
         );
       });
 
@@ -3656,8 +3656,8 @@ void main() {
 
         expect(
           linesOf('did not list').single,
-          contains('7 more row(s) the server did not list — '
-              'in: l0, l1, l2, l3, l4 (+2 more).'),
+          contains('7 more row(s) the server did not list. '
+              'In: l0, l1, l2, l3, l4 (+2 more).'),
         );
       });
 
@@ -3761,15 +3761,15 @@ void main() {
 }
 
 /// The comma-separated code list a grouped language warning carries, i.e. what
-/// sits between the first `: ` after [marker] and the em dash that starts the
-/// remedy sentence. Asserting on the LIST rather than on `contains` is what
-/// lets a case prove a language is absent from it: `contains('en')` is true of
-/// `en-gb` and of the word "written".
+/// sits between the first `: ` after [marker] and the period that ends the
+/// list. Asserting on the LIST rather than on `contains` is what lets a case
+/// prove a language is absent from it: `contains('en')` is true of `en-gb`
+/// and of the word "written".
 List<String> _codesIn(String err, String marker) {
   final line = err
       .split('\n')
       .firstWhere((l) => l.contains(marker), orElse: () => '');
-  final match = RegExp(r': ([^:\u2014]+) \u2014').firstMatch(line);
+  final match = RegExp(r': ([^:.]+)\. ').firstMatch(line);
   if (match == null) return const [];
   return match.group(1)!.split(', ').map((s) => s.trim()).toList();
 }

@@ -269,7 +269,7 @@ $outputLines$catalogLines$catalogsLines$sourceLines$inputLines''';
     unknown.sort();
     logger.warn(
       'Ignoring unknown setting(s) in ${file.path}: ${unknown.join(', ')}. '
-      'Check for a typo — the settings this CLI reads are: '
+      'Check for a typo. The settings this CLI reads are: '
       '${(knownKeys.toList()..sort()).join(', ')}.',
     );
   }

@@ -1,5 +1,122 @@
 # Changelog
 
+## 1.4.0
+
+- Text a user reads no longer has an em dash: the terminal output of
+  `sync`, `push`, `pull`, `apply` and `rollback`, flag help, error messages
+  and the result of the MCP `publish` tool. Each sentence got the sign it
+  needed, so a script that matches one of those lines by its text needs the
+  new wording. A conflict warning of `sync`, for one, now starts
+  `Conflict: <key> [<lang>]. Kept the project's` where it had a dash after
+  the pair.
+
+- A `push` without `--prune`, from the CLI or the MCP `push` tool, drops
+  from `easyi18n.lock` the old text of each edit it sends as
+  `previousSource`: the server keeps the key and retires that text. It used
+  to stay in the lockfile, so the next `extract` reported it as an orphan,
+  `--fail-on-orphans` failed on it, and the next edit of a string in the
+  same `ctx` (every string without one) no longer paired: `push` sent it
+  without `previousSource` and the server minted a new key. A true orphan
+  still stays until `push --prune`. A push that sends nothing for real (a
+  zero estimate) keeps the old text, since the server still has it.
+  Lockfiles written by 1.3.0 or earlier keep their old texts; one
+  `push --prune` drops them and never deletes translations.
+
+- `extract` and the scan block of `push` report a 1:1 copy-edit as one
+  edited string that keeps its key: `1 edited since last push (push keeps
+  the key and updates its text):` and `~ "old" -> "new"`. They used to
+  print it as one new string and one orphan, although `push` sends it as
+  `previousSource` and the backend keeps the key. `extract --json`, the MCP
+  `extract` tool and `push --json` (`preview.scan`) add `edited` and
+  `edits[{source, previous_source, ctx}]`; `added` and `orphans` no longer
+  count an edit. Edits `renamePairs()` cannot pair (two in one `ctx`) still
+  show as new and orphan. `--fail-on-orphans` keeps its exit code; its
+  message now reads `N lockfile string(s) no longer in code.`
+
+- MCP previews provide `suggested_max_credits`, an integer to copy to
+  `authorize.max_credits`, with the existing margin and local ceiling.
+  The estimate stays decimal; explicit authorization limits stay strict.
+  A disabled or insufficient ceiling stops the preview's authorization
+  guidance. The translate prompt and generated skills use the suggestion.
+
+- `doctor` and the `setup` prompt name the dashboard control that creates
+  an Agent key by its new labels: API keys > New API key, Approval: Ask
+  first. The dashboard renamed `Used by: AI agent | CI / scripts` to
+  `Approval: Ask first | Don't ask`; the key and what it does are
+  unchanged.
+- Xcode `doctor`: with `catalogs:`, the `catalog` finding of a key two
+  files hold, or of files with two base languages, also carries what to do
+  as a `details` line: "Rename it in one of them." or "A project has one
+  base language.". Under MCP a finding's message is cut at 200 characters,
+  and a long key or long paths pushed that sentence past the cut, so an
+  agent got the files but not what to do. The message is unchanged; in text
+  mode the line now also prints as a detail line.
+- Web `doctor`: an i18next instance a class keeps in a field, set with
+  `this.i18n = createInstance()` or declared as
+  `private i18n = createInstance()`, is graded as its own instance, as
+  `const server = createInstance()` already was. When it registered plugins
+  through `this.i18n.use(...)` without `i18next-icu`, `wiring` was `ok` on
+  the strength of another file's ICU; it now warns and names that file.
+- Web `doctor`: under `sourceLayout: namespaces` or `scopes`, the `source`
+  finding of a base file the layout has no place for, or of a key that falls
+  under another file, also carries its remedy as a `details` line: "Move the
+  file or exclude its directory with sourceExclude." or "Rename the key.".
+  Under MCP a finding's message is cut at 200 characters, and both refusals
+  name their remedy past that, so an agent got the file and the rule but not
+  what to do. The message is unchanged; in text mode the remedy now also
+  prints as a detail line, as the `sourceLayout` remedy already did.
+- Web `doctor`: with a credential, the `source` check selects the base
+  files by the project's base language from `/meta`, as `sync` does. Under
+  `sourceLayout: locale-files` or `scopes`, a `source:` named for another
+  code, such as `en-US.json` in a project whose base language is `en`,
+  passed with `source` `ok` and exit 0, and `sync` then refused it with
+  `catalog_scope_unknown`. `source` now fails with that refusal and a
+  `details` line that names the base language. Without a credential, or
+  when `/meta` cannot be read or names no base language, `doctor` still
+  selects by the name of `source:`.
+- Flutter Mode B: `init` edits `dependencies:`, `flutter:` and
+  `flutter: assets:` in the style the pubspec writes them, inside a flow
+  mapping or list (`dependencies: {flutter: {sdk: flutter}}`) and under a
+  key line with a comment. It added a second key instead, which
+  `flutter pub get` rejects as a duplicate mapping key, and every re-run
+  added more. `init` raises a `^0.1.x` or `^0.2.x` inside a flow mapping
+  too; `doctor` now rejects `^0.1.x` there as in block form. A pubspec that
+  does not load as YAML is `skipped`, with the parse error and its line, and
+  left as it is.
+- A disk error that ends a command, such as an `easyi18n.yaml` that is not
+  UTF-8, prints `error:` and exits 1; under `--json` it already was an error
+  record and exit 1. It ended in a Dart stack trace and exit 255, with a
+  key-shaped string in the path printed unredacted.
+  `Easyi18nCommandRunner.run` returns that 1 instead of throwing the
+  `FileSystemException`, and the library example now sets `exitCode`.
+- `Easyi18nCommandRunner.run` no longer throws in text mode. A
+  `CliException` prints `error:` and returns its exit code, and a usage
+  error prints the parser's message and usage and returns 64: the lines and
+  codes of the executable, with a key-shaped string redacted. A program
+  that follows the library example, such as one run with a missing config
+  or an unknown option, ended in `Unhandled exception:`, a Dart stack trace
+  and exit 255, and printed that string unredacted. A caller that caught
+  `CliException` or `UsageException` from `run` reads the returned code
+  instead. `--json` is unchanged, and the runner classes (`PushRunner`,
+  `SyncRunner` and the others) still throw.
+- Angular: the `ids` check of `doctor` warns about a plural or select that
+  is the whole message and has a digest, such as
+  `<span i18n>{count, plural, …}</span>`, and about the plural of
+  `<span i18n="@@cart.count">` when line breaks surround it, since the id
+  then names the line breaks. It left every plural and select out, so
+  editing one of those started its translation over with no warning. A
+  plural or select nested in a message stays out: `doctor` tells it by its
+  place beside its message in `messages.json`. The finding keeps its shape.
+- `doctor` computes the token of a source where a combining mark that
+  Unicode 18 assigns comes before other marks, such as U+1ADE followed by
+  U+0316 U+0301, as the backend and the SDK do. The CLI normalized with the
+  `unorm_dart` version it resolved, and 0.3.3 (Unicode 18) reorders those
+  marks, so `doctor` reported that `tr()` call as unresolved although its
+  translation was published. The CLI now carries the copy of the Unicode 17
+  table of `unorm_dart` 0.3.2 that the SDK carries, and no longer depends on
+  `unorm_dart`. A run of n combining marks now costs time linear in n:
+  40 000 marks took 3 s and now take 3 ms. (#2989, #2996)
+
 ## 1.3.0
 
 - Add a Codex plugin with generated setup and translate skills and the MCP

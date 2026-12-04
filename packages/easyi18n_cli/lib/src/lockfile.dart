@@ -36,6 +36,36 @@ class LockfileDiff {
 
   bool get isEmpty => added.isEmpty && removed.isEmpty;
 
+  /// The [renamePairs] that `push` sends as `previousSource`, in scan order:
+  /// the backend keeps each one's key and updates its text, so a report counts
+  /// the pair as one edit rather than one new string and one orphan (#2010).
+  late final List<
+    ({ExtractedUnit unit, ({String source, String? ctx}) previous})
+  > edits = () {
+    final pairs = renamePairs();
+    return [
+      for (final a in added)
+        if (pairs[a.identity] case final previous?)
+          (unit: a, previous: previous),
+    ];
+  }();
+
+  /// [added] without the [edits]: strings with no earlier text to carry over.
+  List<ExtractedUnit> get newUnits {
+    final edited = {for (final e in edits) e.unit.identity};
+    return [for (final a in added) if (!edited.contains(a.identity)) a];
+  }
+
+  /// [removed] without the text an edit replaces: lockfile strings that no
+  /// scanned string carries over.
+  List<LockUnit> get orphans {
+    final replaced = {
+      for (final e in edits)
+        LockUnit(source: e.previous.source, ctx: e.previous.ctx).identity,
+    };
+    return [for (final r in removed) if (!replaced.contains(r.identity)) r];
+  }
+
   /// Unambiguous 1:1 renames (copy-edits): within a `ctx` bucket, exactly one
   /// added and one removed unit → the add carried over from the remove (an edit
   /// keeps the ctx, changes the source). Maps each such added unit's identity to

@@ -524,7 +524,7 @@ class PullRunner {
       throw CliException(switch (basis) {
         'source' => 'Version ${pulled.version} was published with '
             'incompleteMode: source, which bakes the base text into every '
-            'untranslated cell — its coverage always reads complete, so '
+            'untranslated cell. Its coverage always reads complete, so '
             '--require-complete cannot verify it. Publish with '
             'incompleteMode: skip (the Mode A default) to gate on it.',
         // Absent: a snapshot minted before the field. Republishing is the
@@ -659,7 +659,7 @@ class PullRunner {
     for (final r in replacements) {
       _logger.warn(
         [
-          'Conflict: ${r.key} [${r.lang}] — the server\'s source text '
+          'Conflict: ${r.key} [${r.lang}]. The server\'s source text '
               '${dryRun ? 'would replace' : 'replaced'} your catalog\'s:',
           // Every discarded form, each with its text: this line is the only
           // place the developer's edit survives.

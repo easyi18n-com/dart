@@ -175,17 +175,26 @@ class PushRunner {
 
   /// Rebuilds the lockfile from the scan, keeping previously-registered orphans
   /// unless [prune] is set (translations on the backend are never touched).
+  /// The `previousSource` of each unit in [sent] goes either way: the backend
+  /// carried its key over and retired that text, which kept here would read as
+  /// an orphan and stop the next edit in its ctx from pairing (#3125).
   void writeLock(
     File file,
     String project,
     Lockfile previous,
     ExtractionResult extraction,
-    bool prune,
-  ) {
+    bool prune, {
+    required List<TranslateUnit> sent,
+  }) {
+    final retired = {
+      for (final u in sent)
+        if (u.previousSource case final source?)
+          LockUnit(source: source, ctx: u.previousCtx).identity,
+    };
     final units = <String, LockUnit>{};
     if (!prune) {
       for (final u in previous.units) {
-        units[u.identity] = u;
+        if (!retired.contains(u.identity)) units[u.identity] = u;
       }
     }
     for (final u in extraction.units) {

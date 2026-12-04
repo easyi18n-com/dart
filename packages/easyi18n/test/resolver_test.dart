@@ -143,4 +143,77 @@ void main() {
       );
     });
   });
+
+  // The bundle stores the message trimmed, like the token's preimage, so the
+  // outer whitespace only survives in the literal of the call (#2836).
+  group('a published message keeps the outer whitespace of the call', () {
+    BundleStack published(String source, String message) => BundleStack(
+          hot: bundleWith(
+            locale: 'es',
+            messages: {'k': message},
+            tokenIndex: {tokenOf(source): 'k'},
+          ),
+        );
+
+    test('the literal and its trimmed form share one token', () {
+      expect(tokenOf('The models '), tokenOf('The models'));
+      expect(tokenOf(' can translate with.'), tokenOf('can translate with.'));
+    });
+
+    test('a trailing space comes back after the translation', () {
+      expect(
+        resolver.resolve(
+          source: 'The models ',
+          locale: 'es',
+          stack: published('The models', 'Los modelos'),
+        ),
+        'Los modelos ',
+      );
+    });
+
+    test('a leading space comes back before the translation', () {
+      expect(
+        resolver.resolve(
+          source: ' can translate with.',
+          locale: 'es',
+          stack: published('can translate with.', 'puede traducir con.'),
+        ),
+        ' puede traducir con.',
+      );
+    });
+
+    test('the edges wrap the rendered text, arguments included', () {
+      expect(
+        resolver.resolve(
+          source: ' · {n} to translate',
+          locale: 'es',
+          args: {'n': 3},
+          stack: published('· {n} to translate', '· {n} por traducir'),
+        ),
+        ' · 3 por traducir',
+      );
+    });
+
+    test('any trimmed whitespace comes back as written, unnormalized', () {
+      expect(
+        resolver.resolve(
+          source: ' \tTotal\r\n',
+          locale: 'es',
+          stack: published('Total', 'Total general'),
+        ),
+        ' \tTotal general\r\n',
+      );
+    });
+
+    test('the raw fallback keeps the edges once, not twice', () {
+      expect(
+        resolver.resolve(
+          source: ' never published ',
+          locale: 'es',
+          stack: published('Something else', 'Otra cosa'),
+        ),
+        ' never published ',
+      );
+    });
+  });
 }

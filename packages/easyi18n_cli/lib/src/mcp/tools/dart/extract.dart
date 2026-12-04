@@ -24,7 +24,7 @@ final extractTool = McpTool(
         description: 'Directory scanned for tr() calls. Defaults to lib.',
       ),
       'limit': Schema.int(
-        description: 'Maximum units and dynamics listed. Defaults to 100.',
+        description: 'Maximum units, edits and dynamics listed. Defaults to 100.',
       ),
       'offset': Schema.int(
         description: 'Index into the extraction order, to page past what the '
@@ -65,7 +65,8 @@ final extractTool = McpTool(
         Content.text(
           text: 'extract: ${result.total} unit(s) in '
               '${result.extraction.filesScanned} file(s)\n'
-              'added: ${result.added}, orphans: ${result.orphans}\n'
+              'added: ${result.added}, edited: ${result.edited}, '
+              'orphans: ${result.orphans}\n'
               'dynamic tr() calls: ${result.extraction.dynamics.length}',
         ),
       ],

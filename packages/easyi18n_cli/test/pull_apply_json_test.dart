@@ -61,8 +61,10 @@ void main() {
     });
   }
   test('pull JSON reports paths and coverage, never contents', () async {
+    // The payload carries the temp path, which can spell `Hola`, not `Hola!`
+    // (#2132).
     expect(await runner({
-      'version': '2026.09.08.7', 'files': {'arb/app_es.arb': '{"hi":"Hola"}'},
+      'version': '2026.09.08.7', 'files': {'arb/app_es.arb': '{"hi":"Hola!"}'},
       'coverageBasis': 'skip', 'coverage': {'es': {'translated': 1, 'total': 1}},
     }).run(['--config', config, '--json', 'pull', '--require-complete']), 0);
     final json = payload();
@@ -71,8 +73,8 @@ void main() {
     expect(json['coverage'], {'es': {'translated': 1, 'total': 1}});
     expect(json['destination'], 'directory');
     expect(json['pruned'], isEmpty);
-    expect(out.toString(), isNot(contains('Hola')));
-    expect(File('${dir.path}/lib/l10n/app_es.arb').readAsStringSync(), '{"hi":"Hola"}');
+    expect(out.toString(), isNot(contains('Hola!')));
+    expect(File('${dir.path}/lib/l10n/app_es.arb').readAsStringSync(), '{"hi":"Hola!"}');
   });
   // Nothing reached the server, but stdout is the wire: a disk failure is a
   // record, not an empty stdout and an unhandled exception.
@@ -163,12 +165,13 @@ void main() {
     expect(payload()['error']['code'], 'file_system');
     expect(File('${dir.path}/App/Old.xcstrings').existsSync(), isTrue);
   });
-  test('a pull that fails on disk without --json still throws', () async {
+  test('a pull that fails on disk without --json is one error line', () async {
     Directory('${dir.path}/lib/l10n/app_fr.arb.tmp').createSync(recursive: true);
-    await expectLater(runner({
+    expect(await runner({
       'version': '2026.09.08.7',
       'files': {'arb/app_es.arb': '{}', 'arb/app_fr.arb': '{}'},
-    }).run(['--config', config, 'pull']), throwsA(isA<FileSystemException>()));
+    }).run(['--config', config, 'pull']), 1);
+    expect(err.toString(), matches(RegExp(r'^error: FileSystemException: [^\n]*\n$')));
     expect(out.toString(), isNot(contains('{')));
   });
   test('incomplete pull emits one error object after writing artifacts', () async {

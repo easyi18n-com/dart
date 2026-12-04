@@ -205,8 +205,10 @@ void main() {
         'markup': <String>[],
         'markup_total': 0,
       });
-      expect((result.content.single as TextContent).text,
-          contains('63 cell(s) refused'));
+      expect(
+          (result.content.single as TextContent).text,
+          contains('63 cell(s) refused by the ICU or markup gates '
+              '(see refused). Run pull to write the files.'));
     });
   });
 

@@ -96,10 +96,11 @@ dependencies:
         addRuntimeDependency('dependencies:\n  easyi18n: ^0.2.1 # pinned\n'),
         'dependencies:\n  easyi18n: $kRuntimeDependency # pinned\n',
       );
-      // A flow mapping has no line to rewrite: left alone, never a crash.
+      // Inside a flow mapping too: doctor's stale FAIL names it, and its
+      // remedy, init, raises it (#2565).
       expect(
         addRuntimeDependency('dependencies: {easyi18n: ^0.1.0}\n'),
-        isNull,
+        'dependencies: {easyi18n: $kRuntimeDependency}\n',
       );
     });
   });
@@ -142,6 +143,120 @@ dependencies:
       final doc = loadYaml(out) as Map;
       expect((doc['flutter'] as Map)['assets'], [kAssetsFloorDir]);
       expect((doc['other'] as Map)['assets'], ['x/']);
+    });
+  });
+
+  group('edits each pubspec section in the style it has (#2565)', () {
+    // A surrogate pair ahead of every edit: the edits splice at yaml span
+    // offsets, which must count UTF-16 units as Dart string indices do.
+    const head = 'name: app\ndescription: Ünïcödé 🎉\nenvironment:\n'
+        '  sdk: ^3.9.0\n';
+    const r = kRuntimeDependency, a = kAssetsFloorDir;
+    const blockDeps = 'dependencies:\n  flutter_localizations:\n'
+        '    sdk: flutter\n  easyi18n: $r\n  flutter:\n    sdk: flutter\n';
+    final edits = {
+      'easyi18n': addRuntimeDependency,
+      'assets': addAssetsFloor,
+      'flutter_localizations': addLocalizationsDependency,
+    };
+    // init's three pubspec edits, in its order.
+    String init(String pubspec) =>
+        edits.values.fold(pubspec, (p, edit) => edit(p) ?? p);
+
+    // The fixtures of the issue's matrix-2565.sh; f6 is the control.
+    final matrix = {
+      'f1 dependencies as a flow mapping': (
+        'dependencies: {flutter: {sdk: flutter}}\n'
+            'flutter:\n  uses-material-design: true\n',
+        'dependencies: {flutter: {sdk: flutter}, easyi18n: $r, '
+            'flutter_localizations: {sdk: flutter}}\n'
+            'flutter:\n  assets:\n    - $a\n  uses-material-design: true\n',
+      ),
+      'f2 commented dependencies: and flutter: lines': (
+        'dependencies: # runtime\n  flutter:\n    sdk: flutter\n'
+            'flutter: # app config\n  uses-material-design: true\n',
+        'dependencies: # runtime\n  flutter_localizations:\n    sdk: flutter\n'
+            '  easyi18n: $r\n  flutter:\n    sdk: flutter\n'
+            'flutter: # app config\n  assets:\n    - $a\n'
+            '  uses-material-design: true\n',
+      ),
+      'f3 flutter as a flow mapping': (
+        'dependencies:\n  flutter:\n    sdk: flutter\n'
+            'flutter: {uses-material-design: true}\n',
+        '${blockDeps}flutter: {uses-material-design: true, assets: [$a]}\n',
+      ),
+      'f4 a commented assets: line': (
+        'dependencies:\n  flutter:\n    sdk: flutter\n'
+            'flutter:\n  uses-material-design: true\n'
+            '  assets: # bundled\n    - images/\n',
+        '${blockDeps}flutter:\n  uses-material-design: true\n'
+            '  assets: # bundled\n    - $a\n    - images/\n',
+      ),
+      'f5 a ^0.1.0 inside a flow mapping': (
+        'dependencies: {easyi18n: ^0.1.0, flutter: {sdk: flutter}}\n'
+            'flutter:\n  uses-material-design: true\n',
+        'dependencies: {easyi18n: $r, flutter: {sdk: flutter}, '
+            'flutter_localizations: {sdk: flutter}}\n'
+            'flutter:\n  assets:\n    - $a\n  uses-material-design: true\n',
+      ),
+      'f6 the flutter create block layout': (
+        'dependencies:\n  flutter:\n    sdk: flutter\n'
+            'flutter:\n  uses-material-design: true\n',
+        '${blockDeps}flutter:\n  assets:\n    - $a\n'
+            '  uses-material-design: true\n',
+      ),
+    };
+    for (final MapEntry(key: name, value: (input, expected))
+        in matrix.entries) {
+      test(name, () {
+        final out = init('$head$input');
+        expect(out, '$head$expected');
+        // What pub reads: one map, no repeated key (loadYaml throws on one).
+        expect(pubspecLoadError(out), isNull);
+        final deps = (loadYaml(out) as Map)['dependencies'] as Map;
+        expect(deps['flutter'], {'sdk': 'flutter'});
+        for (final MapEntry(:key, value: edit) in edits.entries) {
+          expect(edit(out), isNull, reason: 'a second init leaves $key');
+        }
+      });
+    }
+
+    test('an empty flow mapping or list gets the entry alone', () {
+      expect(addRuntimeDependency('dependencies: {}\n'),
+          'dependencies: {easyi18n: $r}\n');
+      expect(addAssetsFloor('flutter: {assets: []}\n'),
+          'flutter: {assets: [$a]}\n');
+    });
+
+    test('a flow assets list under a block flutter: gets the floor last', () {
+      expect(addAssetsFloor('flutter:\n  assets: [images/]\n'),
+          'flutter:\n  assets: [images/, $a]\n');
+    });
+
+    test('a new entry takes the indent its section already has', () {
+      expect(
+        addRuntimeDependency('dependencies:\n    flutter:\n        sdk: flutter\n'),
+        'dependencies:\n    easyi18n: $r\n    flutter:\n        sdk: flutter\n',
+      );
+      expect(addAssetsFloor('flutter:\n  assets:\n  - images/\n'),
+          'flutter:\n  assets:\n  - $a\n  - images/\n');
+    });
+
+    test('an empty section gets its first entry, commented or at the end of '
+        'the file', () {
+      expect(addAssetsFloor('flutter:\n  assets: # none yet\n'),
+          'flutter:\n  assets: # none yet\n    - $a\n');
+      expect(addRuntimeDependency('name: demo\ndependencies:'),
+          'name: demo\ndependencies:\n  easyi18n: $r');
+    });
+
+    test('a pubspec that does not load names the parse error and its line',
+        () {
+      expect(
+        pubspecLoadError('dependencies: {flutter: {sdk: flutter}}\n\n'
+            'dependencies:\n  easyi18n: $r\n'),
+        'Error on line 3, column 1: Duplicate mapping key.',
+      );
     });
   });
 

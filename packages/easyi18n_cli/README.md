@@ -35,13 +35,14 @@ easyi18n pull
 ### 1. Configure
 
 ```sh
-dart run easyi18n_cli:easyi18n init --project-id <your-project-id>
+dart run easyi18n_cli:easyi18n init --workspace <workspace-handle> --project <project-slug>
 ```
 
 This writes `easyi18n.yaml`:
 
 ```yaml
-projectId: proj_abc123
+workspace: acme                      # the @handle in your project URL
+project: shop                        # the project slug in that URL
 mode: a                              # a = TMS over gen_l10n, b = runtime SDK
 baseUrl: https://api.easyi18n.com    # override for the local emulator
 format: arb                          # arb, json, nested_json, po, ...
@@ -119,6 +120,21 @@ such a split is refused before the upload, with the files named. Both
 [Input layouts and migration](https://docs.easyi18n.com/developers/agents/web)
 explain the choice and exclusions.
 
+`init --stack android` writes `format: android_xml`, with the base
+`res/values/strings.xml` as `source:` and its `res/` directory as `output:`;
+`pull` writes `values-<qualifier>/strings.xml` there for each target language
+and never the base file.
+[Android apps](https://docs.easyi18n.com/developers/agents/android#what-init-sets-up)
+covers how `init` picks the module.
+
+`init --stack angular` writes `format: angular_json` with
+`source: src/locale/messages.json`. That file is written by
+`ng extract-i18n --format=json --output-path=src/locale`, which `init` does not
+run: run it after you change a template and before each sync. `pull` writes
+`messages.<locale>.json` beside it for each target language.
+[Angular apps](https://docs.easyi18n.com/developers/agents/angular#what-init-sets-up)
+covers how the app loads those files.
+
 An unknown setting is reported rather than ignored, so a typo (`ouput:`) can't
 quietly leave a run on a default.
 
@@ -134,14 +150,32 @@ adding a line `@AGENTS.md`.
 
 ### 2. Authenticate
 
-The CLI never stores a credential. Provide a project API key (`eik_…`) with
-the **read** scope via the environment (or `--token`):
+On your own machine, log in once:
+
+```sh
+dart run easyi18n_cli:easyi18n login
+```
+
+You approve this machine in the browser, and every command then works as you
+for 30 days. The CLI keeps that login on this machine. `easyi18n whoami` shows
+who it is logged in as, until when, and its workspaces; `easyi18n logout` signs
+it out. With a login, the first `easyi18n init` with no project flags links a
+project or creates one on the server, and `easyi18n init --ci` mints an API key
+for CI and prints it once.
+
+In CI, use a project API key (`eik_…`) instead, with the **read** scope for
+`pull`. Pass it in `EASYI18N_TOKEN` or with `--token`, which takes precedence;
+both win over the login. The CLI never saves the key.
 
 ```sh
 export EASYI18N_TOKEN=eik_xxxxxxxx
 ```
 
-Create an API key in your project settings.
+Create an API key in your project settings, or with `init --ci`.
+[Install and authenticate](https://docs.easyi18n.com/developers/cli/overview#install-and-authenticate)
+lists the scope each command needs, and
+[`login`](https://docs.easyi18n.com/developers/cli/commands#login) covers
+where the login is kept and its options.
 
 ### 3. Pull
 
@@ -286,8 +320,10 @@ dart run easyi18n_cli:easyi18n extract
 ```
 
 `extract` runs the same scan but stays **offline and read-only**: it prints what
-would be registered, what's new, what's orphaned, and which calls are dynamic.
-Use `--fail-on-orphans` as a CI drift check.
+would be registered, what's new, what's edited, what's orphaned, and which calls
+are dynamic. An edited string keeps its key: `push` updates its text. Use
+`--fail-on-orphans` as a CI drift check; it also fails on the old text of an
+edit until a `push` sends the edit and drops that text from the lockfile.
 
 ### `rollback`: undo a bad publish
 
@@ -461,15 +497,35 @@ don't block, and a check that could not run keeps the summary from reading
 `vscode`, `codex`, `gemini`, `windsurf`, `zed` or `generic`; add `--runner
 dart` to start it with `dart pub global run` instead of `npx`. Or register it
 by hand as a stdio server with the command `easyi18n` and the argument `mcp`,
-or `dart run easyi18n_cli:easyi18n mcp` from a Flutter project:
+or `dart run easyi18n_cli:easyi18n mcp` from a Flutter project.
+
+By default the server sends this machine's `easyi18n login`, so the snippet
+`mcp config` prints carries no key, and neither does one written by hand:
 
 ```json
 {
   "mcpServers": {
     "easyi18n": {
       "command": "easyi18n",
-      "args": ["mcp"],
-      "env": { "EASYI18N_TOKEN": "eik_..." }
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+For CI, or an agent whose spending waits for a human approval, give the server
+an **Agent key** instead. `easyi18n mcp config --client <client>
+--agent-key` prints that form: the key in `EASYI18N_TOKEN` and the server
+started with `mcp --require-agent-key`, which refuses to start without a key
+there and turns the login off. Replace the placeholder with your key:
+
+```json
+{
+  "mcpServers": {
+    "easyi18n": {
+      "command": "easyi18n",
+      "args": ["mcp", "--require-agent-key"],
+      "env": { "EASYI18N_TOKEN": "eik_YOUR_AGENT_KEY" }
     }
   }
 }
@@ -479,9 +535,9 @@ The server reads its settings from its own env, never from the agent:
 
 | Variable | Effect |
 |---|---|
-| `EASYI18N_TOKEN` | The API key. Create it in the dashboard as an **AI agent** key: every spend, publish and rollback it makes waits for a human approval. |
+| `EASYI18N_TOKEN` | An **Agent key**, for CI or an agent whose spending waits for approval; start the server with `--require-agent-key` beside it. Create it in the dashboard with Approval left on Ask first: every spend, publish and rollback it makes waits for a human approval. Unset, blank or the `eik_YOUR_AGENT_KEY` placeholder, the server sends this machine's login. |
 | `EASYI18N_PROJECT_DIR` | The project, when the agent passes no `project_dir`. Falls back to the working directory. |
-| `EASYI18N_MCP_MAX_CREDITS` | The most one approval can authorize, in credits. Default 50; `0` refuses every real ingest. |
+| `EASYI18N_MCP_MAX_CREDITS` | The most one approval can authorize, or one push or sync with the login can cost, in credits. Default 50; `0` refuses every real ingest. |
 | `EASYI18N_MCP_APPROVAL_WAIT_SECONDS` | How long the agent waits for an approval before it stops and tells the human. Default and maximum 600; a smaller value only shortens it. |
 | `EASYI18N_BASE_URL` | The only origin other than the easyi18n API the key may be sent to. A `baseUrl` in `easyi18n.yaml` that is not this, HTTPS easyi18n or loopback is refused. |
 
@@ -492,7 +548,13 @@ serve both. A Flutter project (`tr()` calls) uses `extract`, `push_preview`,
 catalogs, an Android app and an Angular app use `sync_preview` and `sync`.
 Calling the other family's tool answers `wrong_family` with the one to use.
 
-The spend loop is the same for both:
+The spend loop is the same for both families; the credential decides whether
+a human approves each step. With the login, the agent spends, publishes and
+rolls back as you: `authorize` creates nothing and answers
+`approval: not_needed` with the tool to call next, unless the server says that
+login needs an approval too, and `push`, `sync`, `publish` and `rollback` run
+without an `operation_id`. With an agent key, each of them needs an operation
+the human approved, so the loop runs:
 
 1. `push_preview` or `sync_preview` estimates the credits. Nothing is spent.
 2. `authorize {action: translate, max_credits}` returns an `approval_url`.
@@ -506,6 +568,9 @@ The spend loop is the same for both:
 5. `authorize {action: publish}`, the human approves, then
    `publish {operation_id}`.
 6. `pull` writes the published files, or the translated catalog back.
+
+[Spending and publishing](https://docs.easyi18n.com/developers/agents/mcp-server#spending-and-publishing)
+covers the approved maximum and the approval in each client.
 
 Before each real request, `push` and `sync` write its intent to
 `.easyi18n/operations/`. A request that left without an answer blocks the

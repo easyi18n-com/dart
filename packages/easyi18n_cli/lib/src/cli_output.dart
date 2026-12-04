@@ -67,8 +67,10 @@ Object? sanitizeJson(Object? value) => switch (value) {
   _ => value,
 };
 
-/// A disk failure as the error of a `--json` record: the command ran, so it
-/// answers with a record rather than an empty stdout (#1835).
+/// A disk failure as a command's error: the command ran, so it answers with a
+/// record rather than an empty stdout under `--json` (#1835), and in text mode
+/// with `error:` through the logger rather than a stack trace and exit 255
+/// (#2057).
 CliException fileSystemError(FileSystemException error) =>
     CliException(error.toString(), code: 'file_system');
 

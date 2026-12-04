@@ -13,6 +13,7 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'support/outcome.dart';
 import 'support/transcript.dart';
 
 /// The `sync --json` contract: the record an agent budgets and diffs against,
@@ -408,7 +409,7 @@ void main() {
       expect(payloadOf().keys, ['error']);
     });
 
-    test('without --json the failure still throws', () async {
+    test('without --json the failure is an error line and its code', () async {
       final runner = Easyi18nCommandRunner(
         logger: CliLogger(out: transcript.out, err: transcript.err),
         environment: const {'EASYI18N_TOKEN': 'eik_x'},
@@ -419,11 +420,13 @@ void main() {
               httpClient: clientWith(publishStatus: 500),
             ),
       );
-      await expectLater(
-        runner.run(['--config', config, 'sync', '--yes']),
-        throwsA(isA<ApiException>()
-            .having((e) => e.statusCode, 'statusCode', 500)),
-      );
+      expect(await outcomeOf(runner.run(['--config', config, 'sync', '--yes'])),
+          1);
+      expect(transcript.records.where((r) => r.channel == 'err'), [
+        (channel: 'err', line: 'error: Publish failed: HTTP 500'),
+        (channel: 'err', line: 'The server hit an unexpected error; this is not '
+            'a problem with your token or config.'),
+      ]);
       expect(transcript.records.where((r) => r.line.startsWith('{')),
           isEmpty);
     });
@@ -542,7 +545,7 @@ void main() {
       expect((payloadOf()['error']! as Map)['code'], 'file_system');
     });
 
-    test('without --json still throws', () async {
+    test('without --json is one error line', () async {
       blockWriteBack();
       final runner = Easyi18nCommandRunner(
         logger: CliLogger(out: transcript.out, err: transcript.err),
@@ -554,10 +557,9 @@ void main() {
               httpClient: clientWith(estimatedCredits: 0),
             ),
       );
-      await expectLater(
-        runner.run(['--config', config, 'sync', '--yes']),
-        throwsA(isA<FileSystemException>()),
-      );
+      expect(await runner.run(['--config', config, 'sync', '--yes']), 1);
+      expect(transcript.records.where((r) => r.channel == 'err')
+          .map((r) => r.line), [startsWith('error: FileSystemException: ')]);
       expect(transcript.records.where((r) => r.line.startsWith('{')),
           isEmpty);
     });

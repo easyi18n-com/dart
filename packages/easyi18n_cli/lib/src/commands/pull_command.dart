@@ -57,7 +57,7 @@ class PullCommand extends Command<int> with JsonPresenter {
         negatable: false,
         help:
             'Fail (exit 1) when any target language of the pulled version is '
-            'missing translations — the CI gate for a Mode A project, whose '
+            'missing translations. This is the CI gate for a Mode A project, whose '
             'translations live on the server, not in the code. Needs '
             '`mode: a` in the config, and refuses to judge a version whose '
             'publish baked the source into untranslated cells, or that does '

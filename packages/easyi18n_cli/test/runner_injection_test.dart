@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:easyi18n_cli/easyi18n_cli.dart';
 import 'package:test/test.dart';
 
+import 'support/outcome.dart';
+
 void main() {
   for (final command in ['status', 'pull', 'push', 'sync', 'apply', 'rollback', 'doctor']) {
     for (final flagToken in [false, true]) {
@@ -72,11 +74,13 @@ void main() {
           'token': token, 'email': 'dev@acme.test',
           'expires_at': '2100-01-01T00:00:00.000Z'};
 
-    /// The token [args] hands the injected factory, or the error it ends on.
+    /// The token [args] hands the injected factory or, when it reaches none,
+    /// the code the run returns (or what it throws) and its stderr.
     Future<Object?> tokenOf(List<String> args, Map<String, String> environment) async {
       final reached = <String>[];
+      final err = StringBuffer();
       final runner = Easyi18nCommandRunner(
-        logger: CliLogger(out: StringBuffer(), err: StringBuffer()),
+        logger: CliLogger(out: StringBuffer(), err: err),
         environment: {'HOME': home.path, ...environment},
         apiClientFactory: ({required baseUrl, required token}) {
           expect(baseUrl, origin);
@@ -84,17 +88,12 @@ void main() {
           throw StateError('injected factory reached');
         },
       );
-      try {
-        await HttpOverrides.runZoned(
-          () => runner.run(['--config', config.path, ...args]),
-          createHttpClient: (_) => throw StateError('real HTTP client forbidden'),
-        );
-      } on StateError {
-        return reached.single;
-      } on CliException catch (e) {
-        return e;
-      }
-      return null;
+      final outcome = await outcomeOf(HttpOverrides.runZoned(
+        () => runner.run(['--config', config.path, ...args]),
+        createHttpClient: (_) => throw StateError('real HTTP client forbidden'),
+      ));
+      if (outcome is StateError) return reached.single;
+      return (code: outcome, err: '$err');
     }
 
     const commands = [
@@ -124,9 +123,11 @@ void main() {
     for (final args in commands.where((a) => a.first != 'doctor')) {
       test('${args.join(' ')} sends no login of another origin', () async {
         store({'http://localhost:9999': login('eip_other')});
-        final error = await tokenOf(args, const {});
-        expect(error, isA<CliException>().having((e) => e.message, 'message',
-            allOf(contains('No credential for $origin'),
+        final outcome = await tokenOf(args, const {});
+        expect(outcome, isA<({Object? code, String err})>()
+            .having((o) => o.code, 'code', 1)
+            .having((o) => o.err, 'err', allOf(
+                startsWith('error: No credential for $origin.'),
                 contains('easyi18n login'))));
       });
     }

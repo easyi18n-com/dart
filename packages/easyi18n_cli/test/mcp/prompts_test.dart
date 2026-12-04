@@ -43,6 +43,18 @@ String textOf(GetPromptResult result) {
 }
 
 void main() {
+  test('translate copies the separate suggestion as a strict integer limit', () async {
+    final fixture = project();
+    addTearDown(() => fixture.dir.deleteSync(recursive: true));
+    final harness = await McpHarness.start(fixture.deps);
+    addTearDown(harness.shutdown);
+    final text = textOf(await harness.getPrompt('translate'));
+    expect(text, contains('suggested_max_credits to authorize'));
+    expect(text, contains('not the decimal estimated_credits'));
+    expect(text, contains('max_credits is a strict limit'));
+    expect(text, contains('ingests_disabled or ceiling_below_estimate'));
+  });
+
   test('initialize advertises the prompts capability', () async {
     final fixture = project();
     addTearDown(() => fixture.dir.deleteSync(recursive: true));

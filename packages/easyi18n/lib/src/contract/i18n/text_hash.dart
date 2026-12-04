@@ -29,10 +29,10 @@ library;
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import '../models/translation_value.dart';
 import 'icu_canonical.dart';
+import 'nfc.dart';
 
 /// Hard cap on a single string value (source or translation), in characters.
 /// These are UI strings, not documents - long content is split across keys.
@@ -48,7 +48,7 @@ const String kMessageTokenAlgoVersion = 'm1';
 /// whitespace. Internal whitespace is preserved.
 String canonicalizeSource(String source) {
   final lfNormalized = source.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-  return unorm.nfc(lfNormalized).trim();
+  return nfc(lfNormalized).trim();
 }
 
 /// Serialize a plural-forms map for hashing. Keys are sorted lexicographically;

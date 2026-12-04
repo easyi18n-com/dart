@@ -63,6 +63,11 @@ CatalogPart? ownerOf(String key, List<CatalogPart> parts) {
   return owner;
 }
 
+/// How [mergeCatalog] tells a key that falls under another file to move.
+/// `doctor` repeats it apart: MCP clips a finding's message at 200
+/// characters, and the refusal is longer (#2572).
+const catalogCollisionRemedy = 'Rename the key.';
+
 /// The one upload of [parts]: each file's object under its prefix, the root
 /// file's keys bare. Refuses, before upload, a key that [ownerOf] hands
 /// to another file: the nested export keeps one of the two (N4b and N4c of
@@ -78,7 +83,8 @@ CatalogPart? ownerOf(String key, List<CatalogPart> parts) {
         throw CliException(
           '`$full` is a key of ${part.name}, but on the server it falls under '
           '`${owner.prefix}`, which holds the keys of ${owner.name}, so a pull '
-          'would write it there. Rename the key. Nothing was uploaded.',
+          'would write it there. $catalogCollisionRemedy Nothing was '
+          'uploaded.',
           code: 'catalog_key_collision',
           details: {'key': full, 'files': [part.name, owner.name]},
         );

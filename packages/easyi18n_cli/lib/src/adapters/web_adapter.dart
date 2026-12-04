@@ -264,11 +264,13 @@ class WebAdapter implements StackAdapter {
     }
   }
 
-  /// Read-only, offline and free (the [StackAdapter] contract).
+  /// Read-only, offline and free (the [StackAdapter] contract). [baseCode]
+  /// is the project's base language when `doctor` read it from `/meta`.
   @override
   Future<void> doctorChecks({required String root, required String sourcePath,
-      required Easyi18nConfig config, required DoctorFindings findings}) async {
-    checkLocaleFiles(root, config, findings);
+      required Easyi18nConfig config, required DoctorFindings findings,
+      String? baseCode}) async {
+    checkLocaleFiles(root, config, findings, baseCode: baseCode);
     final manifest = p.join(root, 'package.json');
     final library = libraryIn(root);
     if (library == null) {
@@ -281,16 +283,34 @@ class WebAdapter implements StackAdapter {
     _checkWiring(root, library, findings);
   }
 
-  /// The `source` and `targets` checks, which read only the files.
+  /// The `source` and `targets` checks, which read only the files. Sync
+  /// selects the base files by the project's base language (#2570): with
+  /// [baseCode] these checks do too, without it by the name of `source:`.
   void checkLocaleFiles(
-      String root, Easyi18nConfig config, DoctorFindings findings) {
-    final parts = _checkSource(root, config, findings);
+      String root, Easyi18nConfig config, DoctorFindings findings,
+      {String? baseCode}) {
+    final parts = _checkSource(root, config, findings, baseCode);
     _checkTargets(root, config, parts, findings);
   }
 
+  /// Why sync refuses a selection that the name of `source:` passes: the
+  /// project's base language names other files. Without [baseCode] the
+  /// refused selection already used that name, so this one fails too.
+  static String? _baseLanguageLine(String root, String source,
+      Easyi18nConfig config, String? baseCode) {
+    try {
+      SyncRunner.inputParts(source, root: root, config: config,
+          baseCode: p.basenameWithoutExtension(source));
+    } on CliException {
+      return null;
+    }
+    return "the project's base language is `$baseCode`, so sync takes the "
+        'base files named `$baseCode.json`';
+  }
+
   /// The base files of a merged layout once they all pass, else null.
-  List<CatalogPart>? _checkSource(
-      String root, Easyi18nConfig config, DoctorFindings findings) {
+  List<CatalogPart>? _checkSource(String root, Easyi18nConfig config,
+      DoctorFindings findings, String? baseCode) {
     final relative = config.source;
     if (relative == null || relative.isEmpty) {
       // Not a failure: a project that only pulls its locale files has no
@@ -309,15 +329,16 @@ class WebAdapter implements StackAdapter {
       return null;
     }
     if (mergedLayouts.contains(config.sourceLayout)) {
-      return _checkParts(root, path, config, findings);
+      return _checkParts(root, path, config, findings, baseCode);
     }
     // Sync selects its input before the server reads a byte (#2456).
     try {
       SyncRunner.inputParts(path, root: root, config: config,
-          baseCode: p.basenameWithoutExtension(path));
+          baseCode: baseCode ?? p.basenameWithoutExtension(path));
     } on CliException catch (e) {
       findings.fail('source', path, e.message, details: [
         if (e.code == 'several_files_per_locale') SyncRunner.oneCatalogRemedy,
+        ?_baseLanguageLine(root, path, config, baseCode),
       ]);
       return null;
     }
@@ -354,13 +375,18 @@ class WebAdapter implements StackAdapter {
   /// declares the format of its own bytes, so `format:` only names the
   /// export here, and what sync refuses offline is what can fail.
   List<CatalogPart>? _checkParts(String root, String source,
-      Easyi18nConfig config, DoctorFindings findings) {
+      Easyi18nConfig config, DoctorFindings findings, String? baseCode) {
     final List<CatalogPart> parts;
     try {
       parts = SyncRunner.inputParts(source, root: root, config: config,
-          baseCode: p.basenameWithoutExtension(source));
+          baseCode: baseCode ?? p.basenameWithoutExtension(source));
     } on CliException catch (e) {
-      findings.fail('source', source, e.message);
+      findings.fail('source', source, e.message, details: [
+        // A merged layout refuses with this code only a file it has no place
+        // for, and MCP clips the message before its remedy (#2572).
+        if (e.code == 'several_files_per_locale') SyncRunner.unplacedRemedy,
+        ?_baseLanguageLine(root, source, config, baseCode),
+      ]);
       return null;
     }
     final counts = <String>[];
@@ -382,7 +408,8 @@ class WebAdapter implements StackAdapter {
     } on CliException catch (e) {
       final files = e.details['files'];
       findings.fail('source', files is List && files.isNotEmpty
-          ? p.normalize(p.join(root, '${files.first}')) : source, e.message);
+          ? p.normalize(p.join(root, '${files.first}')) : source, e.message,
+          details: const [catalogCollisionRemedy]);
       return null;
     }
     findings.ok('source', p.normalize(p.join(root, config.sourceRoot!)),
@@ -609,19 +636,37 @@ class WebAdapter implements StackAdapter {
       for (final name in instances)
         '${RegExp.escape(name)}\\s*\\.\\s*createInstance',
     ].join('|');
+    final fields = <String>{};
     if (calls.isNotEmpty) {
       // A TypeScript annotation, kept to its line: `const server: i18n = ...`.
-      final assigned = RegExp('(?<![\\w\$])([\\w\$]+)\\s*'
-          '(?::[\\w\$.<>\\[\\]|& \\t]*)?=\\s*(?:$calls)\\s*\\(');
+      final made = '\\s*(?::[\\w\$.<>\\[\\]|& \\t]*)?=\\s*(?:$calls)\\s*\\(';
+      final assigned = RegExp('(?<![\\w\$])([\\w\$]+)$made');
       instances.addAll(assigned.allMatches(code).map((match) => match[1]!));
+      // A class reads its own as `this.i18n`: a statement sets it,
+      // `this.i18n = createInstance()`, or its declaration does,
+      // `private i18n = createInstance()`; a `const` is no field (#2607).
+      // Kept to a line: read on past it, blank lines or lines of modifiers
+      // made the search quadratic.
+      final field = RegExp('(?:^|[{;}])[ \\t]*(?:this\\.|(?:(?:private|'
+          'protected|public|readonly|static|override)[ \\t]+)*)([\\w\$]+)$made',
+          multiLine: true);
+      fields.addAll(field.allMatches(code).map((match) => match[1]!));
     }
     final receivers = [
+      // Ahead of the instances, as one named `t` would take the `t` of
+      // `this`; one pattern, as one per field made it too large to run.
+      if (fields.isNotEmpty) 'this\\.[\\w\$]+',
       if (calls.isNotEmpty) '(?:$calls)\\s*(\\()',
       ...instances.map(RegExp.escape),
     ];
     if (receivers.isEmpty) return;
     final start = RegExp('(?<![\\w\$\\.])(?:${receivers.join('|')})');
     for (final match in start.allMatches(code)) {
+      final receiver = match[0]!;
+      if (receiver.startsWith('this.') &&
+          !fields.contains(receiver.substring(5))) {
+        continue;
+      }
       final at = calls.isNotEmpty && match[1] != null
           ? closing[match.end - 1] : match.end;
       if (at == null) continue;

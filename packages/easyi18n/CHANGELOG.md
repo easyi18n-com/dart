@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.2
+
+- `tr()` keeps the spaces at the start and end of its source once the
+  message is published, in every language. A sentence built from
+  `tr('The models ')`, a value and `tr(' can translate with.')` used to read
+  "The modelsDemo appcan translate with." after publishing, because the
+  bundle stores each message trimmed. The resolver now puts the source's
+  outer whitespace back around the translated text, arguments included.
+  Tokens and published bundles do not change. (#2836)
+- `tr()` finds the translation of a source where a combining mark that
+  Unicode 18 assigns comes before other marks, such as U+1ADE followed by
+  U+0316 U+0301. The SDK normalized with the `unorm_dart` version the app
+  resolved, and 0.3.3 (Unicode 18) reorders those marks, so it computed
+  another token than the backend, which normalizes with Unicode 17. The SDK
+  now carries its own copy of the Unicode 17 table of `unorm_dart` 0.3.2 and
+  no longer depends on `unorm_dart`. (#2989, #2996)
+
 ## 1.0.1
 
 The code is that of 1.0.0. pub.dev lists

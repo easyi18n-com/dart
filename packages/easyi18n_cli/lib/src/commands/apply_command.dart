@@ -89,7 +89,7 @@ class ApplyCommand extends Command<int> with JsonPresenter {
     if (write && !plan.rewrites.isEmpty) {
       _logger.info(
         '\nUpdated ${plan.rewrites.edits.length} call site(s) across ${result.filesChanged} '
-        "file(s). Review the diff, then run 'easyi18n push' — the entries "
+        "file(s). Review the diff, then run 'easyi18n push'. The entries "
         'reconcile automatically on the next push.',
       );
     }

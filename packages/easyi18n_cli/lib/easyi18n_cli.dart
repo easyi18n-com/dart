@@ -1,13 +1,17 @@
 /// Programmatic entry point for the easyi18n CLI.
 ///
 /// Most users run the bundled `easyi18n` executable; this library exposes the
-/// same command set so you can embed it in your own Dart tooling:
+/// same command set so you can embed it in your own Dart tooling. `run`
+/// returns the exit code; a caller that drops it exits 0 after a failure:
 ///
 /// ```dart
+/// import 'dart:io';
+///
 /// import 'package:easyi18n_cli/easyi18n_cli.dart';
 ///
-/// Future<void> main(List<String> args) =>
-///     Easyi18nCommandRunner().run(args);
+/// Future<void> main(List<String> args) async {
+///   exitCode = await Easyi18nCommandRunner().run(args) ?? 0;
+/// }
 /// ```
 library;
 

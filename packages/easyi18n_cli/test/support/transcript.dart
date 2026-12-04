@@ -26,11 +26,6 @@ typedef TranscriptRecord = ({String channel, String line});
 /// later PR that moved a line onto one of those paths would leave every
 /// golden green.
 ///
-/// `bin/easyi18n.dart` prints a text usage error outside the runner, through
-/// the logger's `err` sink and `CliLogger.sanitize`. No sink here sees that
-/// write either; the `executable` group of `json_command_runner_test.dart`
-/// pins it from the compiled entrypoint.
-///
 /// ## What the goldens do not cover
 ///
 /// The scenarios build a bare `CommandRunner<int>` with a hand-added
@@ -179,7 +174,7 @@ void expectGolden(
         'EASYI18N_REGRAB_GOLDENS=1 dart test test/transcript_golden_test.dart '
         'and review the diff - a missing golden is a failure, never a pass.',
   );
-  expect(file.readAsStringSync(), actual, reason: 'transcript drift: $name');
+  expect(actual, file.readAsStringSync(), reason: 'transcript drift: $name');
 }
 
 /// A JSON transcript has one non-empty object, independently of text goldens.
@@ -202,5 +197,5 @@ void expectJsonGolden(
     fail('regrabbed $name - review and re-run without EASYI18N_REGRAB_GOLDENS');
   }
   expect(file.existsSync(), isTrue, reason: 'Missing golden $name');
-  expect(file.readAsStringSync(), actual, reason: 'transcript drift: $name');
+  expect(actual, file.readAsStringSync(), reason: 'transcript drift: $name');
 }

@@ -527,6 +527,162 @@ void main() {
       expect(ids['message'], '1 custom id(s), no digest');
     });
 
+    // #2616: the messages `ng extract-i18n --format=json` 22.2.5 writes on
+    // the tree of #2100, in the order it writes them, for the templates the
+    // issue measured and five more. That order is what tells a plural nested
+    // in a message from a whole one.
+    Future<Map<String, Object?>> idsOf(Map<String, String> translations) async =>
+        finding(await doctor({
+          ..._runtimeTree,
+          'src/locale/messages.json':
+              jsonEncode({'locale': 'en-US', 'translations': translations}),
+        }), 'ids');
+
+    // <span i18n>{count(), plural, =0 {none} other {many}}</span> after the
+    // three elements of #2100.
+    test('a plural that is the whole message is a digest to name', () async {
+      final ids = await idsOf({
+        'home.title': r'Welcome to {$INTERPOLATION}',
+        '8639794031277085594':
+            r'Hello, {$INTERPOLATION}! You have {$ICU} in your cart.',
+        '4151835343882286517': '{VAR_PLURAL, plural, =0 {no items} '
+            '=1 {one item} other {{INTERPOLATION} items}}',
+        '4908502151991961207': 'Checkout',
+        '2402436369299210231': '{VAR_PLURAL, plural, =0 {none} other {many}}',
+      });
+      expect(ids['level'], 'warn');
+      expect(ids['message'], startsWith('3 of 5 id(s) are digests'));
+      expect(ids['details'], ['8639794031277085594', '4908502151991961207',
+          '2402436369299210231']);
+    });
+
+    // One <p i18n> per line: a plural after text, one first, a plural and a
+    // select side by side, one after an <img i18n-alt>, one in <b>, and two
+    // after text.
+    test('plurals and selects nested anywhere in a message stay out', () async {
+      final ids = await idsOf({
+        '8639794031277085594':
+            r'Hello, {$INTERPOLATION}! You have {$ICU} in your cart.',
+        '4151835343882286517': '{VAR_PLURAL, plural, =0 {no items} '
+            '=1 {one item} other {{INTERPOLATION} items}}',
+        '3657842057141013583': '{VAR_PLURAL, plural, =0 {f0} other {f1}}',
+        '8613731198920329571': r'{$ICU} first',
+        '7999760389057886119': '{VAR_PLURAL, plural, =0 {g0} other {g1}}',
+        '8868426662826975042': r'{$ICU}{$ICU_1} pair',
+        '7178176599300862821': '{VAR_SELECT, select, other {g2}}',
+        '8763977609506328644': r'Pic {$TAG_IMG} {$ICU}',
+        '9084885127601930456': 'logo',
+        '2023681630077523990': '{VAR_PLURAL, plural, =0 {pa0} other {pa1}}',
+        '9121877929771251961':
+            r'Bold {$START_BOLD_TEXT}{$ICU}{$CLOSE_BOLD_TEXT}',
+        '3070668812530124603': '{VAR_PLURAL, plural, =0 {b0} other {b1}}',
+        '1950140672205180083': r'Two: {$ICU} and {$ICU_1}',
+        '911278603808503436': '{VAR_PLURAL, plural, =1 {one} other {more}}',
+        '2698153899154031562': '{VAR_SELECT, select, male {him} other {them}}',
+      });
+      expect(ids['message'], startsWith('7 of 15 id(s) are digests'));
+      expect(ids['details'], ['8639794031277085594', '8613731198920329571',
+          '8868426662826975042', '8763977609506328644', '9084885127601930456',
+          '9121877929771251961', '1950140672205180083']);
+    });
+
+    // A select, a selectordinal, a plural in <ng-container>, a plural with a
+    // select in it, a plural under `meaning|description`, a plural between
+    // line breaks and a plural under @@cart.count, each the whole element.
+    test('a whole select, selectordinal or plural is named, wherever it sits',
+        () async {
+      final ids = await idsOf({
+        '1600168903138536381':
+            '{VAR_SELECT, select, male {he} female {she} other {they}}',
+        '8267957243922762875':
+            '{VAR_SELECTORDINAL, selectordinal, one {#st} other {#th}}',
+        '9035584467512770921': '{VAR_PLURAL, plural, =0 {ng0} other {ng1}}',
+        '4269475434599480727': '{VAR_PLURAL, plural, other '
+            '{{VAR_SELECT, select, male {his} other {their}}}}',
+        '4605759146619124753': '{VAR_PLURAL, plural, =0 {x} other {y}}',
+        '8856905278208146821': r' {$ICU} ',
+        '2913892437917242882': '{VAR_PLURAL, plural, =0 {ml0} other {ml1}}',
+        'cart.count': '{VAR_PLURAL, plural, =0 {nada} other {mucho}}',
+      });
+      expect(ids['message'], startsWith('7 of 8 id(s) are digests'));
+      expect(ids['details'], ['1600168903138536381', '8267957243922762875',
+          '9035584467512770921', '4269475434599480727', '4605759146619124753',
+          '8856905278208146821', '2913892437917242882']);
+    });
+
+    // <span i18n="@@cart.count"> with the plural on a line of its own: the id
+    // names the spaces around the plural, and the plural keeps a digest.
+    test('a plural between line breaks keeps a digest under an @@id', () async {
+      final ids = await idsOf({
+        'cart.count': r' {$ICU} ',
+        '2402436369299210231': '{VAR_PLURAL, plural, =0 {none} other {many}}',
+      });
+      expect(ids['level'], 'warn');
+      expect(ids['message'], startsWith('1 of 2 id(s) are digests'));
+      expect(ids['details'], ['2402436369299210231']);
+    });
+
+    // A message that starts with its plural comes after it, so it has no
+    // plural left to take: the whole one after it is named.
+    test('a message that starts with its plural leaves the next one whole',
+        () async {
+      final ids = await idsOf({
+        '3657842057141013583': '{VAR_PLURAL, plural, =0 {f0} other {f1}}',
+        '8613731198920329571': r'{$ICU} first',
+        '2402436369299210231': '{VAR_PLURAL, plural, =0 {none} other {many}}',
+      });
+      expect(ids['details'], ['8613731198920329571', '2402436369299210231']);
+    });
+
+    // Only a message that starts with its plural comes after it: one with
+    // the plural further in comes first.
+    test('a whole plural just before a message with a nested one is named',
+        () async {
+      final ids = await idsOf({
+        '2402436369299210231': '{VAR_PLURAL, plural, =0 {none} other {many}}',
+        '8639794031277085594':
+            r'Hello, {$INTERPOLATION}! You have {$ICU} in your cart.',
+        '4151835343882286517': '{VAR_PLURAL, plural, =0 {no items} '
+            '=1 {one item} other {{INTERPOLATION} items}}',
+      });
+      expect(ids['details'], ['2402436369299210231', '8639794031277085594']);
+    });
+
+    // Two spans, each with a line break on one side of its plural only:
+    // after it, then before it. The first plural comes before its message,
+    // which starts with it; the second after its message.
+    test('a whole plural with a line break on one side is named', () async {
+      final ids = await idsOf({
+        '236125843729534456': '{VAR_PLURAL, plural, =0 {t0} other {t1}}',
+        '1884615848108898039': r'{$ICU} ',
+        '5893656377760755101': r' {$ICU}',
+        '2340727633099914909': '{VAR_PLURAL, plural, =0 {l0} other {l1}}',
+      });
+      expect(ids['details'], ['236125843729534456', '1884615848108898039',
+          '5893656377760755101', '2340727633099914909']);
+    });
+
+    // The span of `named-ml` in a component with `preserveWhitespaces: true`:
+    // the spaces around the plural are kept as they are.
+    test('kept whitespace around a whole plural still names it', () async {
+      final ids = await idsOf({
+        'cart.count': '\n      {\$ICU}\n    ',
+        '2402436369299210231': '{VAR_PLURAL, plural, =0 {none} other {many}}',
+      });
+      expect(ids['details'], ['2402436369299210231']);
+    });
+
+    // A plural and a select on lines of their own in one <span i18n>: neither
+    // is the whole message, so neither takes an @@id.
+    test('a plural and a select between line breaks stay nested', () async {
+      final ids = await idsOf({
+        '1472577880045292250': r' {$ICU} {$ICU_1} ',
+        '8812876105791262997': '{VAR_PLURAL, plural, =0 {d0} other {d1}}',
+        '8979374946203151943': '{VAR_SELECT, select, male {d2} other {d3}}',
+      });
+      expect(ids['details'], ['1472577880045292250']);
+    });
+
     for (final source in ['not json', '[]', '{"hello":"Hello"}',
         '{"locale":"en","translations":"Hello"}']) {
       test('unusable source $source reports failure without an ids finding',

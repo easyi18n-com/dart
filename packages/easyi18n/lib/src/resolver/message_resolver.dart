@@ -31,7 +31,7 @@ class MessageResolver {
       if (slug == null) continue;
       final pattern = bundle.messages[slug];
       if (pattern == null) continue; // indexed but untranslated here → fall on.
-      return _render(pattern, locale, args);
+      return _withOuterWhitespace(source, _render(pattern, locale, args));
     }
     // Raw fallback: no rendered message for this source. Signal a miss (the
     // auto-capture hook reports it; the backend dedups against registered keys).
@@ -40,6 +40,17 @@ class MessageResolver {
     // and may itself carry ICU placeholders, so render it through the same path
     // (a `tr('Hi {name}', {...})` with no bundle still interpolates `name`).
     return _render(source, locale, args);
+  }
+
+  /// The bundle stores the message trimmed, as `canonicalizeSource` trims the
+  /// token's preimage, so the call's outer whitespace is put back around the
+  /// rendered text: `tr('The models ')` keeps its space once published, as
+  /// the raw fallback does (#2836).
+  String _withOuterWhitespace(String source, String rendered) {
+    final body = source.trimLeft();
+    final leading = source.substring(0, source.length - body.length);
+    final trailing = body.substring(body.trimRight().length);
+    return '$leading$rendered$trailing';
   }
 
   String _render(String pattern, String locale, Map<String, Object> args) {

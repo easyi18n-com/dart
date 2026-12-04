@@ -162,7 +162,14 @@ class XcstringsAdapter implements StackAdapter {
     } on CliException catch (e) {
       if (e.code == 'catalog_key_collision' ||
           e.code == 'catalog_base_language_mismatch') {
-        checks.fail('catalog', 'catalogs', e.message);
+        checks.fail('catalog', 'catalogs', e.message, details: [
+          // MCP clips the message before what it asks for once the key and
+          // the two names run long (#3035).
+          if (e.code == 'catalog_key_collision')
+            XcstringsCatalogs.collisionRemedy
+          else
+            XcstringsCatalogs.baseLanguageRule,
+        ]);
       }
     }
   }

@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:args/command_runner.dart';
 import 'package:easyi18n_cli/easyi18n_cli.dart';
 import 'package:easyi18n_cli/src/api_client.dart';
 import 'package:easyi18n_cli/src/config.dart';
@@ -9,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
+import 'support/outcome.dart';
 import 'support/transcript.dart';
 
 void main() {
@@ -95,10 +95,10 @@ void main() {
 
   test('an unknown --fill-mode is a usage error that sends nothing', () async {
     const args = ['languages', 'add', 'fr', '--fill-mode', 'auto'];
-    await expectLater(
-        run(args: args, json: false),
-        throwsA(isA<UsageException>()
-            .having((e) => e.message, 'message', contains('fill-mode'))));
+    expect(await outcomeOf(run(args: args, json: false, golden: true)), 64);
+    expect(transcript.records.first, (channel: 'err',
+        line: '"auto" is not an allowed value for option "--fill-mode".'));
+    expect(transcript.records.map((r) => r.channel).toSet(), {'err'});
     expect(out.toString(), isEmpty);
     expect(await run(args: args), 64);
     final error = jsonDecode(out.toString())['error'];

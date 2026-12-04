@@ -1692,6 +1692,160 @@ export const [i18nextMiddleware, getLocale] = createI18nextMiddleware({
           expect([for (final f in wiring) (f['level'], f['subject'])],
               [('warn', at('src/server.ts'))]);
         });
+
+        // #2607: a class keeps its instance in a field and reads it as
+        // `this.<field>`. F1 to F4 are the forms of the issue's probe.
+        const imports = 'import { createInstance } from "i18next";\n'
+            'import Backend from "i18next-fs-backend";\n';
+        String field(String declaration) => '${imports}class S {\n'
+            '  $declaration\n'
+            '  start() { return this.i18n.use(Backend).init({}); }\n}\n';
+        for (final (name, server) in [
+          ('F1, set in the constructor', '${imports}class S { constructor() '
+              '{ this.i18n = createInstance(); '
+              'this.i18n.use(Backend).init({}); } }\n'),
+          ('F2, an initialized TypeScript field',
+              '${imports}export class S {\n'
+              '  private i18n = createInstance();\n'
+              '  async start() { await this.i18n.use(Backend).init({}); }\n'
+              '}\n'),
+          ('F3, declared, then set from the default import',
+              'import i18next, { type i18n } from "i18next";\n'
+              'import Backend from "i18next-fs-backend";\nexport class S {\n'
+              '  private i18n: i18n;\n'
+              '  constructor() { this.i18n = i18next.createInstance(); }\n'
+              '  async start() { await this.i18n.use(Backend).init({}); }\n'
+              '}\n'),
+          ('F4, a field named like the import',
+              'import i18next from "i18next";\n'
+              'import Backend from "i18next-fs-backend";\nexport class S {\n'
+              '  constructor() { this.i18next = i18next.createInstance(); }\n'
+              '  start() { return this.i18next.use(Backend).init({}); }\n}\n'),
+          ('a JavaScript field', field('i18n = createInstance();')),
+          ('a typed field', field('i18n: i18n | null = createInstance();')),
+          for (final modifier in [
+            'protected', 'public', 'readonly', 'override', 'private readonly',
+          ])
+            ('a field declared $modifier',
+                field('$modifier i18n = createInstance();')),
+          ('a static field', '${imports}class S {\n'
+              '  static i18n = createInstance();\n'
+              '  static start() { return this.i18n.use(Backend).init({}); }\n'
+              '}\n'),
+          ('a field after another on its line', '${imports}class S { '
+              'ready = false; i18n = createInstance(); '
+              'start() { this.i18n.use(Backend).init({}); } }\n'),
+          ('a field after a method on its line', '${imports}class S { '
+              'constructor() {} i18n = createInstance(); '
+              'start() { this.i18n.use(Backend).init({}); } }\n'),
+          ('a field whose name begins another', '${imports}class S {\n'
+              '  i18n = createInstance();\n'
+              '  i18nServer = createInstance();\n'
+              '  start() { return this.i18nServer.use(Backend).init({}); }\n'
+              '}\n'),
+          // An instance named `t` reads as the first letter of `this`.
+          ('a field beside a default import named t',
+              'import t, { createInstance } from "i18next";\n'
+              'import Backend from "i18next-fs-backend";\nclass S { '
+              'constructor() { this.i18n = createInstance(); '
+              'this.i18n.use(Backend).init({}); } }\n'),
+        ]) {
+          test('an instance kept in a field is recognized: $name', () async {
+            final wiring = await wiringOf({
+              'package.json': package,
+              'locales/en.json': '{}',
+              'src/i18n.ts': client,
+              'src/server.ts': server,
+            });
+            expect([for (final f in wiring) (f['level'], f['subject'])],
+                [('warn', at('src/server.ts'))]);
+          });
+        }
+
+        for (final (name, files) in [
+          ('C5, the field of another object', {
+            'src/server.ts': '${imports}class S { constructor() '
+                '{ this.i18n = createInstance(); } }\n'
+                'other.i18n.use(Backend).init({});\n',
+          }),
+          ('C4, a field without plugins', {
+            'src/server.ts': 'import i18next from "i18next";\nclass S { '
+                'constructor() { this.i18n = i18next.createInstance(); '
+                'this.i18n.init({}); } }\n',
+          }),
+          ('a local named like the field', {
+            'src/server.ts': '${imports}const i18n = createInstance();\n'
+                'class S { start() { this.i18n.use(Backend).init({}); } }\n',
+          }),
+          ('a field another object sets', {
+            'src/server.ts': '${imports}other.i18n = createInstance();\n'
+                'class S { start() { this.i18n.use(Backend).init({}); } }\n',
+          }),
+          ('a field set by another call', {
+            'src/server.ts': '${imports}class S { constructor() '
+                '{ this.i18n = makeI18n(); '
+                'this.i18n.use(Backend).init({}); } }\n',
+          }),
+          ('another field of the class', {
+            'src/server.ts': '${imports}class S {\n'
+                '  i18n = createInstance();\n'
+                '  constructor(store) { this.store = store; '
+                'this.store.use(Backend).init({}); }\n}\n',
+          }),
+          ('a field another file sets', {
+            'src/base.ts':
+                '${imports}export class Base { i18n = createInstance(); }\n',
+            'src/server.ts': 'import i18next from "i18next";\n'
+                'import Backend from "i18next-fs-backend";\n'
+                'import { Base } from "./base";\nexport class S extends Base '
+                '{ start() { return this.i18n.use(Backend).init({}); } }\n',
+          }),
+        ]) {
+          test('$name is not an instance of the class', () async {
+            final wiring = await wiringOf({
+              'package.json': package,
+              'locales/en.json': '{}',
+              'src/i18n.ts': client,
+              ...files,
+            });
+            expect([for (final f in wiring) (f['level'], f['subject'])],
+                [('ok', at('src/i18n.ts'))]);
+          });
+        }
+
+        // Read on past its line, the field pattern took 13 seconds over
+        // 20,000 blank lines and 36 over 20,000 lines of `private`.
+        test('blank lines and lines of modifiers stay linear', () async {
+          final watch = Stopwatch()..start();
+          final wiring = await wiringOf({
+            'package.json': package,
+            'locales/en.json': '{}',
+            'src/i18n.ts': client,
+            'src/server.ts': '$imports${'\n' * 12000}${'private\n' * 12000}',
+          });
+          expect([for (final f in wiring) (f['level'], f['subject'])],
+              [('ok', at('src/i18n.ts'))]);
+          expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+        });
+
+        // One alternative per field took 12 seconds over 20,000 fields, and
+        // 100,000 made the pattern too large to run.
+        test('20,000 fields stay linear', () async {
+          final fields = [
+            for (var i = 0; i < 20000; i++) '  f$i = createInstance();\n',
+          ].join();
+          final watch = Stopwatch()..start();
+          final wiring = await wiringOf({
+            'package.json': package,
+            'locales/en.json': '{}',
+            'src/i18n.ts': client,
+            'src/server.ts': '${imports}class S {\n$fields'
+                '  start() { return this.f19999.use(Backend).init({}); }\n}\n',
+          });
+          expect([for (final f in wiring) (f['level'], f['subject'])],
+              [('warn', at('src/server.ts'))]);
+          expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+        });
       });
 
       group('a peer of the plugin', () {
@@ -2313,7 +2467,74 @@ export const [i18nextMiddleware, getLocale] = createI18nextMiddleware({
         final source = finding(report, 'source');
         expect(source['level'], 'fail');
         expect(source['message'], startsWith('Declare sourceRoot'));
+        // A refusal of another code carries no remedy line (#2572).
+        expect(source['details'], isEmpty);
       });
+
+      // #2572: MCP clips each string of a list at 200 characters (§4.4), and
+      // these refusals name their remedy past that, so it goes in details.
+      String clipped(String refusal) =>
+          refusal.length > 200 ? '${refusal.substring(0, 200)}…' : refusal;
+
+      /// The doctor `source` finding and the sync_preview refusal of a tree.
+      Future<(Map<Object?, Object?>, Map<String, Object?>)> both(
+          Map<String, String> files, String config) async {
+        final report = await doctor(files,
+            config: config, environment: key, httpClient: meta);
+        final error = errorOf(await harness.call('sync_preview'));
+        return (finding(report, 'source'), error);
+      }
+
+      for (final (name, files, config, unplaced) in [
+        ('namespaces', namespaces, namespacesConfig,
+            'locales/en/legacy/old.json'),
+        ('scopes', scopes, scopesConfig, 'public/i18n/admin/deep/en.json'),
+      ]) {
+        test('$name: a base file the layout has no place for fails with the '
+            'refusal of the sync, its remedy within the MCP cap', () async {
+          final (source, error) =
+              await both({...files, unplaced: '{"x": "X"}\n'}, config);
+          expect(error['code'], 'several_files_per_locale');
+          expect(error['files'], [unplaced]);
+          final refusal = error['message'] as String;
+          expect(source['level'], 'fail');
+          expect(source['message'], clipped(refusal));
+          // The clip is what hides the remedy from the message.
+          expect(source['message'], isNot(contains('sourceExclude')));
+          const remedy =
+              'Move the file or exclude its directory with sourceExclude.';
+          expect(source['details'], [remedy]);
+          expect(refusal, contains(' $remedy Nothing was uploaded.'));
+        });
+      }
+
+      for (final (name, files, config, base, holder, owned) in [
+        ('namespaces', namespaces, namespacesConfig,
+            'locales/en/common.json', 'locales/en/common.home.json',
+            '{"title": "H"}\n'),
+        ('scopes', scopes, scopesConfig, 'public/i18n/en.json',
+            'public/i18n/administration/en.json', '{"users": "Users"}\n'),
+      ]) {
+        test('$name: a key that falls under another file fails with the '
+            'refusal of the sync, its remedy within the MCP cap', () async {
+          final (source, error) = await both({
+            ...files,
+            if (name == 'scopes')
+              base: '{"title": "Shop", "administration": {"title": "A"}}\n',
+            holder: owned,
+          }, config);
+          expect(error['code'], 'catalog_key_collision');
+          expect(error['files'], [base, holder]);
+          final refusal = error['message'] as String;
+          expect(source['level'], 'fail');
+          expect(source['subject'], endsWith(p.joinAll(base.split('/'))));
+          expect(source['message'], clipped(refusal));
+          expect(source['message'], isNot(contains('Rename the key')));
+          const remedy = 'Rename the key.';
+          expect(source['details'], [remedy]);
+          expect(refusal, contains(' $remedy Nothing was uploaded.'));
+        });
+      }
 
       test('namespaces: the base directory is its language outside output:',
           () async {
@@ -2429,6 +2650,69 @@ export const [i18nextMiddleware, getLocale] = createI18nextMiddleware({
         expect(source['message'], error['message']);
         expect(source['details'], isEmpty);
       });
+    });
+
+    group('an alias of the base language read as sync selects it (#2570)',
+        () {
+      const key = {'EASYI18N_TOKEN': 'eik_test'};
+      final meta = MockClient((request) async => request.url.path
+              .endsWith('/meta')
+          ? http.Response(
+              jsonEncode({
+                'baseCode': 'en',
+                'languages': [
+                  {'code': 'en', 'isBase': true},
+                  {'code': 'es', 'isBase': false},
+                ],
+                'formats': ['json'],
+              }),
+              200)
+          : http.Response('{}', 404));
+      String aliasConfig(String layout) => config
+          .replaceFirst('public/i18n/en.json', 'public/i18n/en-US.json')
+          .replaceFirst('locale-files', layout);
+      Map<String, String> aliased(String layout) => {
+        'package.json': wired['package.json']!,
+        'src/app/app.config.ts': appConfig,
+        'public/i18n/en-US.json': '{"hello": "Hello"}',
+        'public/i18n/es.json': '{}',
+        if (layout == 'scopes')
+          'public/i18n/admin/en-US.json': '{"users": "Users"}',
+      };
+
+      for (final layout in ['locale-files', 'scopes']) {
+        test('$layout: with a key, source fails with the refusal of '
+            'sync_preview and a line that names the base language', () async {
+          final report = await doctor(aliased(layout),
+              config: aliasConfig(layout), environment: key, httpClient: meta);
+          final preview = await harness.call('sync_preview');
+          expect(preview.isError, isTrue);
+          final error = errorOf(preview);
+          expect(error['code'], 'catalog_scope_unknown');
+          final source = finding(report, 'source');
+          expect(source.keys.toSet(),
+              {'check', 'subject', 'level', 'message', 'details'});
+          expect(source['level'], 'fail');
+          // 168 characters: under the MCP cap, so not clipped.
+          expect(source['message'], error['message']);
+          final line = (source['details'] as List).single as String;
+          expect(line, allOf(contains('`en`'), contains('`en.json`'),
+              isNot(endsWith('…'))));
+          expect(report.keys.toSet(), {'base_url', 'counts', 'family',
+              'findings', 'project_dir', 'stack', 'verdict'});
+          expect(report['verdict'], 'failed');
+          expect(failures(report), 1);
+        });
+
+        test('$layout: without a key, source is read by the name of source: '
+            'as before', () async {
+          final report = await doctor(aliased(layout),
+              config: aliasConfig(layout), httpClient: meta);
+          expect(finding(report, 'source')['level'], 'ok');
+          expect(finding(report, 'languages')['level'], 'unverified');
+          expect(failures(report), 0);
+        });
+      }
     });
   });
 }

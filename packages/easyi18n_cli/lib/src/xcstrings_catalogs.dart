@@ -33,6 +33,13 @@ class XcstringsCatalogs {
   final List<Map<String, Object?>> _docs;
   final Map<String, int> _owner;
 
+  /// What [XcstringsCatalogs.read] tells two files that hold one key, and the
+  /// rule two base languages break. `doctor` repeats each apart: MCP clips a
+  /// finding's message at 200 characters, and both refusals can run past it
+  /// (#3035).
+  static const collisionRemedy = 'Rename it in one of them.';
+  static const baseLanguageRule = 'A project has one base language.';
+
   /// Refuses, by file name and before anything is sent or written, a file that
   /// is missing or not a catalog, a key two files hold (one key on the server,
   /// so a pull could not tell where it goes back to) and a base language the
@@ -55,8 +62,8 @@ class XcstringsCatalogs {
       if (docs.isNotEmpty && doc['sourceLanguage'] != docs.first['sourceLanguage']) {
         throw CliException(
           '${file.name} has base language "${doc['sourceLanguage'] ?? 'none'}" but '
-          '${files.first.name} has "${docs.first['sourceLanguage'] ?? 'none'}". A project '
-          'has one base language. Nothing was sent or written.',
+          '${files.first.name} has "${docs.first['sourceLanguage'] ?? 'none'}". '
+          '$baseLanguageRule Nothing was sent or written.',
           code: 'catalog_base_language_mismatch',
           details: {'files': [files.first.name, file.name]},
         );
@@ -68,7 +75,7 @@ class XcstringsCatalogs {
           throw CliException(
             'The key `$key` is in both ${files[first].name} and ${file.name}. '
             'It is one key on the server, so a pull could not tell which file '
-            'it goes back to. Rename it in one of them. Nothing was sent or written.',
+            'it goes back to. $collisionRemedy Nothing was sent or written.',
             code: 'catalog_key_collision',
             details: {'key': key, 'files': [files[first].name, file.name]},
           );

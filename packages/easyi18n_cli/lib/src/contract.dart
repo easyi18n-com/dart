@@ -12,6 +12,8 @@
 ///
 /// Byte-exact agreement is guarded by the golden `contract_vectors.json`
 /// vectors (copied verbatim from the runtime SDK) in `test/contract_test.dart`.
+/// The NFC is core's own `nfc.dart`, synced as source with the unorm_dart
+/// 0.3.2 table it reads, not the unorm_dart the CLI would resolve (#2996).
 /// Never "improve" the canonicalization here — a divergence silently breaks
 /// every doctor verdict.
 library;
@@ -19,7 +21,8 @@ library;
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:unorm_dart/unorm_dart.dart' as unorm;
+
+import 'nfc.dart';
 
 /// Algorithm version baked into every `messageToken`. A manifest declares the
 /// versions its bundles serve (`tokenAlgoVersions`); doctor refuses to judge a
@@ -31,7 +34,7 @@ const String kMessageTokenAlgoVersion = 'm1';
 /// preserved verbatim. For a text value this IS the canonical ICU form.
 String canonicalizeSource(String source) {
   final lfNormalized = source.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-  return unorm.nfc(lfNormalized).trim();
+  return nfc(lfNormalized).trim();
 }
 
 /// Canonicalize a context discriminator: NFC, outer-trim, case-preserved.

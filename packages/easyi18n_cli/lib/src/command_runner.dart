@@ -96,6 +96,9 @@ class Easyi18nCommandRunner extends CommandRunner<int> {
 
   final CliOutput output;
 
+  /// Runs [args] and returns the exit code. A `CliException`, a usage error
+  /// or a disk error is printed, as text or as the `--json` record, and
+  /// answered with its code (64 for usage), so a caller needs no `try`.
   @override
   Future<int?> run(Iterable<String> args) async {
     final ArgResults results;
@@ -105,13 +108,11 @@ class Easyi18nCommandRunner extends CommandRunner<int> {
       // parse() fails before runCommand can read the flag, so the raw
       // arguments are the only place left to see what the caller asked for.
       output.json = _asksForJson(args);
-      if (!output.json) rethrow;
       return _usageError(error);
     }
     try {
       return await runCommand(results);
     } on UsageException catch (error) {
-      if (!output.json) rethrow;
       return _usageError(error);
     }
   }
@@ -120,10 +121,16 @@ class Easyi18nCommandRunner extends CommandRunner<int> {
       args.takeWhile((arg) => arg != '--').contains('--json');
 
   int _usageError(UsageException error) {
-    output.emitError(
-      FatalCliException(error.message, exitCode: 64),
-      code: 'usage_error',
-    );
+    if (output.json) {
+      output.emitError(
+        FatalCliException(error.message, exitCode: 64),
+        code: 'usage_error',
+      );
+    } else {
+      // The message and the usage text, as the parser words them. It quotes
+      // the argument it refused, which can be a pasted key.
+      output.logger.err.writeln(CliLogger.sanitize('$error'));
+    }
     return 64;
   }
 
@@ -171,11 +178,9 @@ class Easyi18nCommandRunner extends CommandRunner<int> {
       }
       return await super.runCommand(topLevelResults);
     } on CliException catch (error) {
-      if (!output.json) rethrow;
       output.emitError(error);
       return error.exitCode;
     } on FileSystemException catch (error) {
-      if (!output.json) rethrow;
       final record = fileSystemError(error);
       output.emitError(record);
       return record.exitCode;

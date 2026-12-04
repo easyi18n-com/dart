@@ -48,6 +48,6 @@ void reportExhausted(
     );
   }
   logger.warn(
-    'Skipped exhausted pair(s) — retry them from the dashboard: $joined',
+    'Skipped exhausted pair(s). Retry them from the dashboard: $joined',
   );
 }

@@ -9,6 +9,7 @@ import '../../../adapters/angular_adapter.dart' show angularMessages, kAngularFo
 import '../../../adapters/stack_adapters.dart';
 import '../../../api_client.dart';
 import '../../../config.dart';
+import '../../../credits.dart';
 import '../../../exceptions.dart';
 import '../../../push_runner.dart' show creditsOf;
 import '../../../security.dart';
@@ -168,9 +169,15 @@ final syncPreviewTool = McpTool(
             ? 'plan_limit'
             : blocked
             ? 'output_format'
+            : ceiling == 0
+            ? 'ingests_disabled'
             : result.estimatedCredits == 0
             ? 'sync'
+            : result.estimatedCredits > ceiling * kMillicreditsPerCredit
+            ? 'ceiling_below_estimate'
             : 'authorize';
+        final suggested = next == 'authorize'
+            ? authorizedCredits(result.estimatedCredits, ceiling) : null;
         return CallToolResult(
           content: [
             Content.text(
@@ -181,6 +188,7 @@ final syncPreviewTool = McpTool(
                   '${tokens.isEmpty ? '' : 'protected tokens: ${tokens.join(' ')} '
                       '- every translation keeps them as they are\n'}'
                   'ceiling: $ceiling credit(s) per authorization\n'
+                  '${previewAuthorizationText(suggested, next)}'
                   'next: $next'
                   '${result.wouldExceedKeyCap ? '\n${planLimitText('sync')}' : ''}'
                   '${next == 'output_format' ? '\n${outputFormatText(format!)}' : ''}',
@@ -192,6 +200,7 @@ final syncPreviewTool = McpTool(
             ...languageFilesJson(preview),
             if (tokens.isNotEmpty) 'protected_tokens': tokens,
             'ceiling': {'env_max': ceiling},
+            'suggested_max_credits': ?suggested,
             'output_format': ?format?.toJson(),
             'next': next,
           },

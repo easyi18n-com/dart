@@ -14,8 +14,9 @@
 //
 // `lib/src/contract.dart` is hand-maintained (the CLI ships no dependency on
 // core) and is gated BY the vectors, not by this tool. `lib/src/xcode_json.dart`
-// is the opposite: it is synced as source, so the two packages cannot disagree
-// on a byte of the Xcode style at all.
+// and the NFC `contract.dart` calls (`lib/src/nfc.dart` and its table) are the
+// opposite: they are synced as source, so the two packages cannot disagree on
+// a byte of the Xcode style or of a canonical form at all.
 import 'dart:io';
 
 /// (source relative to core root) → (dest relative to this package root).
@@ -29,6 +30,10 @@ const _files = <String, String>{
   'lib/src/formatters/xcode_json.dart': 'lib/src/xcode_json.dart',
   'test/formatters/fixtures/xcstrings/xcode_canonical.xcstrings':
       'test/fixtures/xcode_canonical.xcstrings',
+  // The NFC of `canonicalizeSource` and the unorm_dart 0.3.2 table it reads,
+  // so no unorm_dart release moves a token `doctor` computes (#2996).
+  'lib/src/i18n/nfc.dart': 'lib/src/nfc.dart',
+  'lib/src/i18n/unorm_data.dart': 'lib/src/unorm_data.dart',
 };
 
 const _coreRoot = '../easyi18n_core';

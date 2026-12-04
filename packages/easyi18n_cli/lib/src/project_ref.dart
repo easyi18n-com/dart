@@ -37,7 +37,7 @@ sealed class ProjectRef {
     if (id == null && (handle != null) != (slug != null)) {
       throw CliException(
         "$source sets '${handle != null ? 'workspace' : 'project'}' without "
-        "'${handle != null ? 'project' : 'workspace'}' — the @handle/slug ref "
+        "'${handle != null ? 'project' : 'workspace'}': the @handle/slug ref "
         'needs both.',
       );
     }

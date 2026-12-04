@@ -93,7 +93,7 @@ class SyncCommand extends Command<int>
             'project: a translation it edited, AI-filled or signed off, or '
             '(when the pull is dated) a SOURCE it corrected, after the '
             'catalog was pulled. "server" keeps the project\'s and reports '
-            'the row; "file" imports the catalog\'s over it — including '
+            'the row; "file" imports the catalog\'s over it, including '
             'over a source correction.',
       )
       ..addFlag(
@@ -548,9 +548,9 @@ class SyncCommand extends Command<int>
     final planned = notInFile.where((e) => e.planned);
     if (!perLocale && planned.isNotEmpty) {
       _logger.warn(
-        'Not in your catalog: ${rendered(planned)} — these will be '
+        'Not in your catalog: ${rendered(planned)}. These will be '
         'translated from scratch and are part of the estimate below.'
-        '${planned.every((e) => e.also.isEmpty) ? '' : '$disagree — fix it '
+        '${planned.every((e) => e.also.isEmpty) ? '' : '$disagree. Fix it '
             'before paying to translate what the file already has.'}',
       );
     }
@@ -563,7 +563,7 @@ class SyncCommand extends Command<int>
     final held = notInFile.where((e) => !e.planned);
     if (!perLocale && held.isNotEmpty) {
       _logger.info(
-        'Not in your catalog: ${rendered(held)} — this run has nothing to '
+        'Not in your catalog: ${rendered(held)}. This run has nothing to '
         'translate for these and they are not part of the estimate below.'
         '${held.every((e) => e.also.isEmpty) ? '' : '$disagree.'}',
       );
@@ -572,7 +572,7 @@ class SyncCommand extends Command<int>
     if (notConfigured.isNotEmpty) {
       _logger.warn(
         'Your catalog carries locales the project does not configure: '
-        '${notConfigured.join(', ')} — this run ignores them and leaves them '
+        '${notConfigured.join(', ')}. This run ignores them and leaves them '
         'exactly as they are. Add the language to the project, or delete it '
         'from the catalog.',
       );
@@ -602,7 +602,7 @@ class SyncCommand extends Command<int>
         maybeOurs
             ? '$n $pairs were reported as held by another fill, and this '
                 'run also finished jobs of its own that could account for '
-                'them — it cannot confirm they were translated '
+                'them, so it cannot confirm they were translated '
                 '(--require-complete). Re-run to settle it.'
             : '$n $pairs are held by a fill this run does not own, so it '
                 'cannot confirm they were translated (--require-complete). '
@@ -632,7 +632,7 @@ class SyncCommand extends Command<int>
       '${r.notInCode > 0 ? '; ${r.notInCode} no longer in your code' : ''}'
       '${r.skippedGated > 0 ? '; ${r.skippedGated} awaiting source review' : ''}'
       '${r.conflicts.isNotEmpty ? '; ${_conflictSummary(r)}' : ''}'
-      '${r.estimatedCredits > 0 ? ' — ~${formatCredits(r.estimatedCredits)} credits to translate' : ''}',
+      '${r.estimatedCredits > 0 ? '; ~${formatCredits(r.estimatedCredits)} credits to translate' : ''}',
     );
   }
 
@@ -646,8 +646,8 @@ class SyncCommand extends Command<int>
   /// so the total (which stays exact) is reported on its own.
   static String _conflictSummary(SyncResult r) {
     if (r.conflicts.length < r.conflictsTotal) {
-      return '${r.conflictsTotal} conflict(s) — first ${r.conflicts.length} '
-          'listed';
+      return '${r.conflictsTotal} conflict(s) (first ${r.conflicts.length} '
+          'listed)';
     }
     final overwritten =
         r.conflicts.where((c) => c['resolution'] == 'overwritten').length;
@@ -848,12 +848,12 @@ class SyncCommand extends Command<int>
       final hiddenLangs = langs.length - namedLangs.length;
       final tail = StringBuffer();
       if (namedLangs.isNotEmpty) {
-        tail.write(' — in: ${namedLangs.join(', ')}');
+        tail.write(' In: ${namedLangs.join(', ')}');
         if (hiddenLangs > 0) tail.write(' (+$hiddenLangs more)');
         tail.write('.');
       }
       if (named.isNotEmpty) {
-        tail.write(' — also on: ${named.join(', ')}');
+        tail.write(' Also on: ${named.join(', ')}');
         if (hidden > 0) tail.write(' (+$hidden more)');
         tail.write('.');
       }
@@ -925,7 +925,7 @@ class SyncCommand extends Command<int>
       final line = StringBuffer(
           '$code: $count more row(s) the server did not list');
       if (named.isNotEmpty) {
-        line.write(' — in: ${named.join(', ')}');
+        line.write('. In: ${named.join(', ')}');
         if (hidden > 0) line.write(' (+$hidden more)');
       }
       line.write('.');
@@ -996,8 +996,8 @@ class SyncCommand extends Command<int>
       // so the project's value stands after all.
       if (r.onConflict == 'file' && c['resolution'] == 'kept') {
         _logger.warn(
-          'Conflict: $pair — the overwrite did not land (its entry failed; '
-          'see the warnings above); the project\'s $what still stands.',
+          'Conflict: $pair. The overwrite did not land (its entry failed; '
+          'see the warnings above), so the project\'s $what still stands.',
         );
         continue;
       }
@@ -1016,12 +1016,12 @@ class SyncCommand extends Command<int>
       final provenance = '$who$stage$when';
       if (c['resolution'] == 'overwritten') {
         _logger.warn(
-          'Conflict: $pair — the catalog overwrites the project\'s $what '
+          'Conflict: $pair. The catalog overwrites the project\'s $what '
           '($provenance) (--on-conflict file).',
         );
       } else {
         _logger.warn(
-          'Conflict: $pair — kept the project\'s $what ($provenance); the '
+          'Conflict: $pair. Kept the project\'s $what ($provenance); the '
           'catalog carries a different one. Pull first, or pass '
           '--on-conflict file to import the catalog\'s $what over it.',
         );
@@ -1031,7 +1031,7 @@ class SyncCommand extends Command<int>
     if (hidden > 0 && _reportedConflicts.isNotEmpty) {
       _logger.warn(
         '...and $hidden more conflict(s) the server did not list. Your '
-        'catalog is far behind the project — pull before syncing.',
+        'catalog is far behind the project. Pull before syncing.',
       );
     }
   }
@@ -1114,8 +1114,8 @@ class SyncCommand extends Command<int>
   void _reportPublished(PublishOutcome published) {
     if (published.unchanged) {
       _logger.info(
-        'Nothing changed since version ${published.versionId} — '
-        'no new version.',
+        'Nothing changed since version ${published.versionId}, so no new '
+        'version was published.',
       );
       return;
     }
@@ -1130,8 +1130,8 @@ class SyncCommand extends Command<int>
     _logger.info(
       'Published version ${published.versionId} '
       '(${published.keyCount} keys)'
-      '${refused == 0 ? '' : ' — $refused cell(s) refused by a '
-          'gate, see the warnings'}.',
+      '${refused == 0 ? '' : ', but $refused cell(s) were refused by a '
+          'gate (see the warnings)'}.',
     );
     // Both gates, each named: the version shipped without these cells,
     // and under `incompleteMode: skip` (what sync publishes with) the
@@ -1157,15 +1157,15 @@ class SyncCommand extends Command<int>
     if (gaps.missing.isNotEmpty) {
       _logger.warn(
         'Configured but missing from the catalog just written: '
-        '${gaps.missing.join(', ')} — this run did not deliver them. Re-run '
+        '${gaps.missing.join(', ')}. This run did not deliver them. Re-run '
         'the sync, or remove the language from the project if it is not '
         'wanted.',
       );
     }
     if (gaps.extra.isNotEmpty) {
       _logger.warn(
-        'In the catalog but configured nowhere: ${gaps.extra.join(', ')} — '
-        'nothing here translated them and they were left exactly as your '
+        'In the catalog but configured nowhere: ${gaps.extra.join(', ')}. '
+        'Nothing here translated them, and they were left exactly as your '
         'file had them. Add the language to the project, or delete it from '
         'the catalog.',
       );
@@ -1187,7 +1187,7 @@ class SyncCommand extends Command<int>
     for (final f in r.failedEntries) {
       final lang = f['lang'];
       _logger.warn(
-        'Entry failed: ${f['key']}${lang == null ? '' : ' [$lang]'} — '
+        'Entry ${f['key']}${lang == null ? '' : ' [$lang]'} failed: '
         '${f['reason'] ?? f['code']}',
       );
     }

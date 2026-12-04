@@ -1,3 +1,7 @@
+// Flutter 3.50 deprecates the SDK's Material library; this package's floor
+// (flutter >=3.24.0) predates package:material_ui (#2858).
+// ignore_for_file: deprecated_member_use
+
 import 'dart:convert';
 
 import 'package:easyi18n/easyi18n.dart';

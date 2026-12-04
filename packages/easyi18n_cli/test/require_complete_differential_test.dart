@@ -266,7 +266,7 @@ void main() {
       expect(
         w,
         contains(
-          'Skipped exhausted pair(s) — retry them from the dashboard: '
+          'Skipped exhausted pair(s). Retry them from the dashboard: '
           '$_pairText',
         ),
       );

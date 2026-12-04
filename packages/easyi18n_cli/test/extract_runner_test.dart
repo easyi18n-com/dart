@@ -97,6 +97,8 @@ void main() {
     expect(json['total'], 101);
     expect(json['added'], 101);
     expect(json['orphans'], 0);
+    expect(json['edited'], 0);
+    expect(json['edits'], isEmpty);
     expect(json['units'], hasLength(100));
     expect((json['units'] as List).first, {
       'source': 'Source 0', 'ctx': 'noun', 'file': 'lib/a.dart', 'line': 1,
@@ -112,5 +114,52 @@ void main() {
       isA<RangeError>().having((e) => e.name, 'name', 'limit'),
     ));
     expect(File(p.join(dir.path, 'easyi18n.lock')).existsSync(), isFalse);
+  });
+
+  // #2010: the JSON an agent reads carries the copy-edit push will send as
+  // previousSource in its own field, and counts it neither added nor orphan.
+  test('JSON carries a 1:1 copy-edit in edits, not in added or orphans', () {
+    final dir = Directory.systemTemp.createTempSync('extract_edits');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final config = File(p.join(dir.path, 'easyi18n.yaml'))
+      ..writeAsStringSync('projectId: demo\n');
+    File(p.join(dir.path, 'easyi18n.lock')).writeAsStringSync(jsonEncode({
+      'version': 1,
+      'project': 'demo',
+      'units': [
+        {'source': 'Increment'},
+        {'source': 'Old label', 'ctx': 'menu'},
+        {'source': 'You have pushed the button this many times:'},
+      ],
+    }));
+    File(p.join(dir.path, 'lib/main.dart'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('void f(c) {\n'
+          "  c.tr('Increment');\n"
+          "  c.tr('New label', ctx: 'menu');\n"
+          "  c.tr('Button presses so far:');\n"
+          '}\n');
+
+    final result = ExtractRunner().run(configPath: config.path);
+    final json = result.toJson();
+    expect(json['added'], 0);
+    expect(json['orphans'], 0);
+    expect(json['edited'], 2);
+    // In the extraction's own order, which is the order of `units`.
+    expect(json['edits'], [
+      {
+        'source': 'Button presses so far:',
+        'previous_source': 'You have pushed the button this many times:',
+        'ctx': null,
+      },
+      {'source': 'New label', 'previous_source': 'Old label', 'ctx': 'menu'},
+    ]);
+    // Paged like `dynamics`: the window moves, the count stays.
+    expect(result.toJson(limit: 1)['edits'], hasLength(1));
+    final page = result.toJson(offset: 1)['edits'] as List;
+    expect(page, hasLength(1));
+    expect(page.single, containsPair('source', 'New label'));
+    expect(result.toJson(limit: 0)['edits'], isEmpty);
+    expect(result.toJson(limit: 0)['edited'], 2);
   });
 }

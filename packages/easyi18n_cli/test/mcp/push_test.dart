@@ -754,6 +754,23 @@ void main() {
     expect(lockfile().readAsStringSync(), isNot(contains('"Gone"')));
   });
 
+  // #3125: the server carried the key over and retired the old text.
+  test('the old text of a sent edit leaves the lockfile without prune',
+      () async {
+    estimateMc = 0;
+    final result = await call({}, units: 1, extraFiles: {
+      'easyi18n.lock': '{"version": 1, "project": "proj_abc", "units": '
+          '[{"source": "Old 0"}]}\n',
+    });
+    expect(result.isError, isNot(true), reason: '${result.structuredContent}');
+    expect(bodyOf(realPushes().single)['units'], [
+      {'source': 'String 0', 'previousSource': 'Old 0'},
+    ]);
+    final lock = lockfile().readAsStringSync();
+    expect(lock, contains('"String 0"'));
+    expect(lock, isNot(contains('"Old 0"')));
+  });
+
   test('an intent still sent refuses before any request', () async {
     final result = await call({'operation_id': 'op_1'}, extraFiles: {
       '.easyi18n/operations/free/a_1.json': jsonEncode({

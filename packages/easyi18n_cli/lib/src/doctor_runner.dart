@@ -118,9 +118,19 @@ class _DoctorRun {
       await _checkOutputFormat(config, token);
     }
     checkAgentsMd(root, config, adapter, _checks);
-    await adapter.doctorChecks(root: root, sourcePath: sourcePath, config: config,
-      findings: _checks);
-    if (adapter is WebAdapter) await _checkLanguages(adapter, root, config, token);
+    if (adapter is WebAdapter) {
+      // Read first: `source` selects by its base language as sync does
+      // (#2570), and `languages` compares its languages with the files.
+      final (meta, unread) = await _readMeta(config, token);
+      final base = meta?.baseCode.trim() ?? '';
+      await adapter.doctorChecks(root: root, sourcePath: sourcePath,
+          config: config, findings: _checks,
+          baseCode: base.isEmpty ? null : base);
+      _checkLanguages(adapter, root, config, meta, unread);
+    } else {
+      await adapter.doctorChecks(root: root, sourcePath: sourcePath,
+          config: config, findings: _checks);
+    }
     if (modeA) await _gradeModeACompleteness(config, token);
 
     return DoctorReport(_findings,
@@ -249,38 +259,46 @@ class _DoctorRun {
     }
   }
 
-  /// The web check that has to ask: which languages the project has today.
-  /// A per-locale project shows one file per language, and nothing on disk
-  /// says whether those are the languages easyi18n translates.
-  Future<void> _checkLanguages(WebAdapter adapter, String root,
+  /// The web checks' one read of `/meta`. Without a credential, or when the
+  /// read fails, the meta is null and the string says why for `languages`.
+  Future<(ProjectMeta?, String)> _readMeta(
       Easyi18nConfig config, String? credential) async {
     final token = credential ?? '';
     if (token.isEmpty) {
-      _checks.unverified('languages', 'languages', _noCredential(
+      return (null, _noCredential(
           'compares the project languages with the locale files'));
-      return;
     }
     warnOnUntrustedTarget(config.baseUrl, _logger);
     final client = _apiClientFactory(baseUrl: config.baseUrl, token: token);
     try {
       final projectId = await resolveProjectId(config, client, logger: _logger);
-      final meta = await client.fetchMeta(projectId: projectId);
-      if (meta.languages.isEmpty) {
-        // "Unknown", never "the project has no languages" (`ProjectMeta`).
-        _checks.unverified('languages', 'languages', 'the server reported no '
-            'languages for this project - upgrade the backend');
-        return;
-      }
-      adapter.checkLanguages(root: root, config: config, findings: _checks,
-          codes: [for (final language in meta.languages) language.code]);
+      return (await client.fetchMeta(projectId: projectId), '');
     } on ApiException catch (e) {
-      _checks.unverified('languages', 'languages',
-          'the API answered ${e.statusCode}');
+      return (null, 'the API answered ${e.statusCode}');
     } catch (e) {
-      _checks.unverified('languages', 'languages', '$e');
+      return (null, '$e');
     } finally {
       client.close();
     }
+  }
+
+  /// The web check that has to ask: which languages the project has today.
+  /// A per-locale project shows one file per language, and nothing on disk
+  /// says whether those are the languages easyi18n translates.
+  void _checkLanguages(WebAdapter adapter, String root, Easyi18nConfig config,
+      ProjectMeta? meta, String unread) {
+    if (meta == null) {
+      _checks.unverified('languages', 'languages', unread);
+      return;
+    }
+    if (meta.languages.isEmpty) {
+      // "Unknown", never "the project has no languages" (`ProjectMeta`).
+      _checks.unverified('languages', 'languages', 'the server reported no '
+          'languages for this project - upgrade the backend');
+      return;
+    }
+    adapter.checkLanguages(root: root, config: config, findings: _checks,
+        codes: [for (final language in meta.languages) language.code]);
   }
 
   /// Only an Agent key makes every spend and publish wait for a human
@@ -307,7 +325,7 @@ class _DoctorRun {
       } else {
         _checks.warn('agent_key', 'credential', 'not an Agent key: spends and '
             'publishes without a human approval ($scopes) - create one under '
-            'API keys > New API key, Used by: AI agent');
+            'API keys > New API key, Approval: Ask first');
       }
     } on ApiException catch (e) {
       _checks.unverified('agent_key', 'credential',

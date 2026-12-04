@@ -143,7 +143,7 @@ void main() {
       expect(found, hasLength(1));
       expect(found.single['level'], 'warn');
       expect(found.single['message'], contains('not an Agent key'));
-      expect(found.single['message'], contains('Used by: AI agent'));
+      expect(found.single['message'], contains('Approval: Ask first'));
       // A client that hands the model only `content` still learns which
       // warning it is; the bare project's three failures fill the other slots.
       expect(summaries.single.split('\n'), contains('warn: agent_key'));
@@ -276,6 +276,28 @@ void main() {
     expect(result.structuredContent!['added'], 1);
     expect((result.structuredContent!['units'] as List).single,
         containsPair('source', 'Hello'));
+  });
+
+  // #2010: the agent reads the copy-edit push will carry over as one edit.
+  test('extract reports a 1:1 copy-edit as an edit, not new plus orphan',
+      () async {
+    final fixture = project(files: {
+      'lib/app.dart': "void f(c) { c.tr('Hello there'); }\n",
+      'easyi18n.lock':
+          '{"version":1,"project":"proj_abc","units":[{"source":"Hello"}]}',
+    });
+    addTearDown(() => fixture.dir.deleteSync(recursive: true));
+    final harness = await McpHarness.start(fixture.deps);
+    addTearDown(harness.shutdown);
+
+    final result = await harness.call('extract');
+    expect(result.isError, isNot(true));
+    expect((result.content.first as TextContent).text,
+        contains('added: 0, edited: 1, orphans: 0'));
+    expect(result.structuredContent!['edits'], [
+      {'source': 'Hello there', 'previous_source': 'Hello', 'ctx': null},
+    ]);
+    expect(result.structuredContent!['orphans'], 0);
   });
 
   test('extract on a file-first project answers wrong_family with the right '
@@ -514,15 +536,17 @@ void main() {
     addTearDown(() => fixture.dir.deleteSync(recursive: true));
     final outside = Directory.systemTemp.createTempSync('mcp_outside');
     addTearDown(() => outside.deleteSync(recursive: true));
+    // The refusal names both temp paths, which can spell `Secret`, not
+    // `Secret!` (#2132).
     File(p.join(outside.path, 'secret.dart'))
-        .writeAsStringSync("f(c) => c.tr('Secret');\n");
+        .writeAsStringSync("f(c) => c.tr('Secret!');\n");
     final harness = await McpHarness.start(fixture.deps);
     addTearDown(harness.shutdown);
 
     final absolute = await harness.call('extract', {'source_dir': outside.path});
     expect(absolute.isError, isTrue);
     expect(errorOf(absolute)['code'], 'source_dir_outside_project');
-    expect(jsonEncode(absolute.structuredContent), isNot(contains('Secret')));
+    expect(jsonEncode(absolute.structuredContent), isNot(contains('Secret!')));
     final relative = await harness.call(
         'extract', {'source_dir': p.join('..', p.basename(outside.path))});
     expect(errorOf(relative)['code'], 'source_dir_outside_project');
@@ -1207,7 +1231,9 @@ void main() {
         );
 
     test('writes the files and reports paths, never contents', () async {
-      final fixture = pullProject();
+      // The payload carries the temp path: TMPDIR or the alphanumeric
+      // createTempSync suffix can spell `Hi`, not `Hi!` (#2132).
+      final fixture = pullProject(served: {'arb/app_en.arb': '{"hi":"Hi!"}'});
       addTearDown(() => fixture.dir.deleteSync(recursive: true));
       final harness = await McpHarness.start(fixture.deps);
       addTearDown(harness.shutdown);
@@ -1221,8 +1247,8 @@ void main() {
         p.join(fixture.dir.path, 'l10n', 'app_en.arb'),
       ]);
       expect(File(p.join(fixture.dir.path, 'l10n', 'app_en.arb'))
-          .readAsStringSync(), '{"hi":"Hi"}');
-      expect(jsonEncode(content), isNot(contains('Hi')),
+          .readAsStringSync(), '{"hi":"Hi!"}');
+      expect(jsonEncode(content), isNot(contains('Hi!')),
           reason: 'pull reports paths; contents stay out of the payload');
     });
 

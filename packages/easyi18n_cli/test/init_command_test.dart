@@ -193,6 +193,48 @@ class MyApp extends StatelessWidget {
       expect(out.toString(), isNot(contains('raised easyi18n')));
     });
 
+    test('edits a flow-mapping dependencies in place, and a re-run is ok '
+        '(#2565)', () async {
+      writeFlutterFixture();
+      final pubspec = fileAt('pubspec.yaml');
+      pubspec.writeAsStringSync(pubspec.readAsStringSync().replaceFirst(
+          'dependencies:\n  flutter:\n    sdk: flutter\n',
+          'dependencies: {flutter: {sdk: flutter}}\n'));
+      expect(await runInit(['--project-id', 'proj_abc']), 0);
+      final first = pubspec.readAsStringSync();
+      expect(first, contains('dependencies: {flutter: {sdk: flutter}, '));
+      final deps = (loadYaml(first) as Map)['dependencies'] as Map;
+      expect(deps.keys, ['flutter', 'easyi18n', 'flutter_localizations']);
+
+      out.clear();
+      expect(await runInit(['--project-id', 'proj_abc']), 0);
+      expect(pubspec.readAsStringSync(), first);
+      for (final row in [
+        'easyi18n already a dependency',
+        'assets floor already registered',
+        'flutter_localizations already a dependency',
+      ]) {
+        expect(out.toString(), contains(row));
+      }
+    });
+
+    test('skips a pubspec that does not load instead of stacking keys on it '
+        '(#2565)', () async {
+      writeFlutterFixture();
+      const broken = 'name: demo_app\n'
+          'dependencies: {flutter: {sdk: flutter}}\n\n'
+          'dependencies:\n  easyi18n: ^1.0.0\n';
+      fileAt('pubspec.yaml').writeAsStringSync(broken);
+      for (final run in ['first', 'second']) {
+        out.clear();
+        expect(await runInit(['--project-id', 'proj_abc']), 0, reason: run);
+        expect(out.toString(), matches(RegExp(r'skipped +\S*pubspec\.yaml - '
+            r'[^\n]*Error on line 4, column 1: Duplicate mapping key\.')),
+            reason: run);
+        expect(fileAt('pubspec.yaml').readAsStringSync(), broken, reason: run);
+      }
+    });
+
     test('a main.dart whose runApp bails still gets its locales wired',
         () async {
       writeFlutterFixture();

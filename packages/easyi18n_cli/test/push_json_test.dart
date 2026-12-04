@@ -525,7 +525,7 @@ void main() {
     expect(payload()['error']['code'], 'file_system');
   });
 
-  test('a lockfile write that fails without --json still throws', () async {
+  test('a lockfile write that fails without --json is one error line', () async {
     writeSource("void f(c) => c.tr('Hello');\n");
     Directory(lockFile().path).createSync();
     final runner = Easyi18nCommandRunner(
@@ -533,8 +533,9 @@ void main() {
       environment: const {'EASYI18N_TOKEN': 'eik_x'},
       apiClientFactory: clientWith(),
     );
-    await expectLater(runner.run(['--config', config, 'push', '--yes']),
-        throwsA(isA<FileSystemException>()));
+    expect(await runner.run(['--config', config, 'push', '--yes']), 1);
+    expect(transcript.records.where((r) => r.channel == 'err').map((r) => r.line),
+        [startsWith('error: FileSystemException: ')]);
     expect(transcript.records.where((r) => r.line.startsWith('{')), isEmpty);
   });
 

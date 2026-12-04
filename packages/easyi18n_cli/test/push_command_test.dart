@@ -63,10 +63,12 @@ void main() {
   File lockFile() => File(p.join(dir.path, Lockfile.fileName));
 
   /// A runner whose push command talks to a MockClient that prices each unit at
-  /// 10 credits and reports one pending lang. [balance] is the workspace TOTAL;
-  /// [availableCredits] is what a new job may spend (omit to mean an older
-  /// server that does not send the field). [confirm] answers the prompt.
+  /// [unitCredits] credits and reports one pending lang. [balance] is the
+  /// workspace TOTAL; [availableCredits] is what a new job may spend (omit to
+  /// mean an older server that does not send the field). [confirm] answers the
+  /// prompt.
   CommandRunner<int> runnerWith({
+    int unitCredits = 10,
     int balance = 1000,
     int? availableCredits,
     bool confirm = true,
@@ -129,7 +131,7 @@ void main() {
         final body = jsonDecode(req.body) as Map<String, dynamic>;
         final units = (body['units'] as List).cast<Map<String, dynamic>>();
         final dryRun = req.url.queryParameters['dryRun'] == 'true';
-        final estimated = units.length * 10;
+        final estimated = units.length * unitCredits;
         return http.Response(
           jsonEncode({
             'dryRun': dryRun,
@@ -590,6 +592,10 @@ void build(c) {
       expect(unit['source'], 'Hello!');
       expect(unit['previousSource'], 'Hello');
     }
+    // #2010: the scan block push prints names the pair it just sent.
+    expect(out.toString(), contains('1 edited since last push'));
+    expect(out.toString(), contains('~ "Hello" -> "Hello!"'));
+    expect(out.toString(), isNot(contains('orphan')));
   });
 
   test('reports orphans and --prune drops them from the lockfile', () async {
@@ -621,12 +627,13 @@ void build(c) {
   });
 
   test('without --prune, orphans stay in the lockfile', () async {
+    // Another ctx than 'Hi', so the push sends no edit: a true orphan.
     File(lockFile().path).writeAsStringSync(
       jsonEncode({
         'version': 1,
         'project': 'proj_abc',
         'units': [
-          {'source': 'Gone'},
+          {'source': 'Gone', 'ctx': 'menu'},
         ],
       }),
     );
@@ -636,6 +643,117 @@ void build(c) {
 
     final lock = Lockfile.loadOrEmpty(lockFile(), project: 'x');
     expect(lock.units.map((u) => u.source).toSet(), {'Gone', 'Hi'});
+  });
+
+  // #3125: the server carried the key over and retired the old text, so the
+  // lockfile drops it with or without --prune. Kept, it read as an orphan and
+  // stopped the next edit in its ctx from pairing.
+  test('without --prune, the old text of a sent edit leaves the lockfile',
+      () async {
+    File(lockFile().path).writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'project': 'proj_abc',
+        'units': [
+          {'source': 'Hello'},
+          {'source': 'Save', 'ctx': 'button'},
+          {'source': 'Gone', 'ctx': 'menu'},
+        ],
+      }),
+    );
+    writeSource('lib/main.dart', '''
+void f(c) {
+  c.tr('Hello!');
+  c.tr('Save!', ctx: 'button');
+}
+''');
+
+    expect(
+      await runnerWith().run(['--config', writeConfig(), 'push', '--yes']),
+      0,
+    );
+
+    final sent = jsonDecode(translateCalls().last.body)['units'] as List;
+    expect(sent, unorderedEquals([
+      {'source': 'Hello!', 'previousSource': 'Hello'},
+      {
+        'source': 'Save!',
+        'ctx': 'button',
+        'previousSource': 'Save',
+        'previousCtx': 'button',
+      },
+    ]));
+    final lock = Lockfile.loadOrEmpty(lockFile(), project: 'x');
+    expect(
+      [for (final u in lock.units) (u.source, u.ctx)],
+      unorderedEquals([
+        ('Hello!', null),
+        ('Save!', 'button'),
+        ('Gone', 'menu'),
+      ]),
+    );
+  });
+
+  test('the next edit of that string pairs again without --prune', () async {
+    File(lockFile().path).writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'project': 'proj_abc',
+        'units': [
+          {'source': 'Hello'},
+        ],
+      }),
+    );
+    writeSource('lib/main.dart', "void f(c) => c.tr('Hello!');\n");
+    expect(
+      await runnerWith().run(['--config', writeConfig(), 'push', '--yes']),
+      0,
+    );
+    requests.clear();
+    out.clear();
+
+    writeSource('lib/main.dart', "void f(c) => c.tr('Hello!!');\n");
+    expect(
+      await runnerWith().run(['--config', writeConfig(), 'push', '--yes']),
+      0,
+    );
+
+    expect(translateCalls(), hasLength(2));
+    for (final call in translateCalls()) {
+      final unit = (jsonDecode(call.body)['units'] as List).single as Map;
+      expect(unit['previousSource'], 'Hello!');
+    }
+    expect(out.toString(), contains('~ "Hello!" -> "Hello!!"'));
+    expect(out.toString(), isNot(contains('orphan')));
+  });
+
+  // A zero estimate writes the lockfile after the dry run alone: the server
+  // never applied the edit and still has the old text, so the lockfile keeps it.
+  test('a push with nothing sent for real keeps the old text of an edit',
+      () async {
+    File(lockFile().path).writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'project': 'proj_abc',
+        'units': [
+          {'source': 'Hello'},
+        ],
+      }),
+    );
+    writeSource('lib/main.dart', "void f(c) => c.tr('Hello!');\n");
+
+    expect(
+      await runnerWith(unitCredits: 0)
+          .run(['--config', writeConfig(), 'push', '--yes']),
+      0,
+    );
+
+    expect(
+      translateCalls().map((r) => r.url.queryParameters['dryRun']),
+      ['true'],
+    );
+    final lock = Lockfile.loadOrEmpty(lockFile(), project: 'x');
+    expect(lock.units.map((u) => u.source).toSet(), {'Hello', 'Hello!'});
   });
 
   test('warns about non-literal tr() calls', () async {
@@ -1389,8 +1507,8 @@ void f(c, name) {
         // refused base SOURCES, and it is the server's total — rows the
         // 50-row cap kept off this side included — so the noun has to be
         // true of what this side cannot read.
-        expect(o, contains('Published 2026.07.09.9 (3 key(s)) — 127 '
-            'cell(s) refused by a gate, see the warnings.'));
+        expect(o, contains('Published 2026.07.09.9 (3 key(s)), but 127 '
+            'cell(s) were refused by a gate (see the warnings).'));
         expect(o, isNot(contains('translation(s) refused')));
       });
 
@@ -1587,7 +1705,7 @@ void f(c, name) {
         expect(publishBodies, hasLength(1));
         expect(
           err.toString(),
-          contains('Skipped exhausted pair(s) — retry them from the '
+          contains('Skipped exhausted pair(s). Retry them from the '
               'dashboard: k_Hello [fr], k_Hello [de]'),
         );
         expect(
@@ -1608,7 +1726,7 @@ void f(c, name) {
       expect(code, 0, reason: '$out\n$err');
       expect(
         err.toString(),
-        contains('Skipped exhausted pair(s) — retry them from the '
+        contains('Skipped exhausted pair(s). Retry them from the '
             'dashboard: k_Hello [fr], k_Hello [de]'),
       );
       expect(
@@ -1628,7 +1746,7 @@ void f(c, name) {
       expect(code, 0, reason: '$out\n$err');
       expect(
         err.toString(),
-        contains('Skipped exhausted pair(s) — retry them from the '
+        contains('Skipped exhausted pair(s). Retry them from the '
             'dashboard: k_Hello [fr], k_Hello [de]'),
       );
     });
@@ -1719,7 +1837,7 @@ void f(c, name) {
         expect(out.toString(), contains('Translating in the background'));
         expect(
           err.toString(),
-          contains('Skipped exhausted pair(s) — retry them from the '
+          contains('Skipped exhausted pair(s). Retry them from the '
               'dashboard: k_Hello [de]'),
         );
       },
@@ -1794,7 +1912,7 @@ void f(c, name) {
       expect(e, contains('publishing anyway'));
       expect(
         e,
-        contains('Skipped exhausted pair(s) — retry them from the '
+        contains('Skipped exhausted pair(s). Retry them from the '
             'dashboard: k_Hello [de]'),
       );
     });

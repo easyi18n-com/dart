@@ -183,7 +183,7 @@ class SyncRunner {
     if (catalogRel == null || catalogRel.isEmpty) {
       throw CliException(
         'No `catalog:` in $configPath. Point it at your translation catalog '
-        '(e.g. `catalog: MyApp/Localizable.xcstrings`) — sync uploads that '
+        '(e.g. `catalog: MyApp/Localizable.xcstrings`). `sync` uploads that '
         'file and writes the translated one back to the same path.',
       );
     }
@@ -216,6 +216,11 @@ class SyncRunner {
   static const oneCatalogRemedy = 'To sync them as one catalog, set '
       '`sourceLayout: namespaces` (one file per namespace in sourceRoot) or '
       '`sourceLayout: scopes` (source: plus one directory per scope).';
+
+  /// How [inputParts] tells a merged layout to drop a file it has no place
+  /// for. `doctor` repeats it apart for the same reason (#2572).
+  static const unplacedRemedy =
+      'Move the file or exclude its directory with sourceExclude.';
 
   /// The base-language files of the declared input tree, which is independent
   /// of download destinations: [source] alone, or every file a merged layout
@@ -328,9 +333,8 @@ class SyncRunner {
       throw CliException(
         '`sourceLayout: $layout` has no place for ${unplaced.join(', ')}: '
         'namespaces are the JSON files directly in sourceRoot, and scopes '
-        'are source: plus the directories one level below it. Move the '
-        'file or exclude its directory with sourceExclude. Nothing was '
-        'uploaded.',
+        'are source: plus the directories one level below it. '
+        '$unplacedRemedy Nothing was uploaded.',
         code: 'several_files_per_locale',
         details: {'source': sourceName, 'files': unplaced},
       );

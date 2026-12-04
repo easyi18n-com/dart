@@ -5,7 +5,7 @@
 //   dart run tool/sync_contract.dart          # copy core → vendored
 //   dart run tool/sync_contract.dart --check   # CI: fail if they drifted
 //
-// Only the THREE algorithmic files + the golden vectors are synced. The flat
+// Only the FOUR algorithmic files + the golden vectors are synced. The flat
 // models (`bundle.dart`, `manifest.dart`, `translation_value.dart`) are
 // hand-maintained on purpose (no freezed for consumers) and gated by the
 // vectors test, not by this tool.
@@ -14,6 +14,10 @@ import 'dart:io';
 /// (source relative to core root) → (dest relative to this package root).
 const _files = <String, String>{
   'lib/src/i18n/text_hash.dart': 'lib/src/contract/i18n/text_hash.dart',
+  // What `text_hash.dart` normalizes with (#2972), and the unorm_dart 0.3.2
+  // table it reads, so no unorm_dart release moves a token (#2996).
+  'lib/src/i18n/nfc.dart': 'lib/src/contract/i18n/nfc.dart',
+  'lib/src/i18n/unorm_data.dart': 'lib/src/contract/i18n/unorm_data.dart',
   'lib/src/i18n/icu_canonical.dart': 'lib/src/contract/i18n/icu_canonical.dart',
   'lib/src/i18n/cldr_plurals.dart': 'lib/src/contract/i18n/cldr_plurals.dart',
   // `part` of the file above (the generated CLDR table): both or neither.

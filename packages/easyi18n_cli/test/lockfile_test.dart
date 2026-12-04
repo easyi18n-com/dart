@@ -148,4 +148,58 @@ void main() {
       },
     );
   });
+
+  // #2010: what push sends as previousSource is an edit of one key, so the
+  // report reads the diff the same way instead of as one new and one orphan.
+  group('edits, newUnits and orphans', () {
+    LockUnit lu(String source, {String? ctx}) =>
+        LockUnit(source: source, ctx: ctx);
+    List<String> sources(Iterable<Object> units) => [
+      for (final x in units)
+        if (x is ExtractedUnit) x.source else (x as LockUnit).source,
+    ];
+
+    test('a 1:1 copy-edit is one edit, neither new nor an orphan', () {
+      final diff = LockfileDiff(
+        added: [u('New text', ctx: 'noun')],
+        removed: [lu('Old text', ctx: 'noun')],
+      );
+      expect(diff.edits, hasLength(1));
+      expect(diff.edits.single.unit.source, 'New text');
+      expect(diff.edits.single.previous.source, 'Old text');
+      expect(diff.edits.single.previous.ctx, 'noun');
+      expect(diff.newUnits, isEmpty);
+      expect(diff.orphans, isEmpty);
+    });
+
+    test('an add alone stays new and a remove alone stays an orphan', () {
+      final added = LockfileDiff(added: [u('Fresh')], removed: const []);
+      expect(sources(added.newUnits), ['Fresh']);
+      expect(added.edits, isEmpty);
+      final removed = LockfileDiff(added: const [], removed: [lu('Gone')]);
+      expect(sources(removed.orphans), ['Gone']);
+      expect(removed.edits, isEmpty);
+    });
+
+    test('an ambiguous bucket stays new and orphan, others still pair', () {
+      final diff = LockfileDiff(
+        added: [u('X2'), u('New', ctx: 'verb'), u('Y2')],
+        removed: [lu('X1'), lu('Old', ctx: 'verb'), lu('Y1'), lu('Z', ctx: 'n')],
+      );
+      expect(sources(diff.edits.map((e) => e.unit)), ['New']);
+      expect(sources(diff.newUnits), ['X2', 'Y2']);
+      expect(sources(diff.orphans), ['X1', 'Y1', 'Z']);
+    });
+
+    test('an edit keeps scan order and pairs a null ctx with an empty one', () {
+      final diff = LockfileDiff(
+        added: [u('B2', ctx: 'b'), u('A2', ctx: '')],
+        removed: [lu('A1'), lu('B1', ctx: 'b')],
+      );
+      expect(sources(diff.edits.map((e) => e.unit)), ['B2', 'A2']);
+      expect([for (final e in diff.edits) e.previous.source], ['B1', 'A1']);
+      expect(diff.newUnits, isEmpty);
+      expect(diff.orphans, isEmpty);
+    });
+  });
 }

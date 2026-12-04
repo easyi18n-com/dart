@@ -77,8 +77,8 @@ class RollbackCommand extends Command<int> with JsonPresenter {
     _logger.info(
       'Rolled back: ${outcome.restoredFrom} restored as '
       '${outcome.versionId} (${outcome.keyCount} key(s))'
-      '${flagged == 0 ? '' : ' — $flagged cell(s) would be refused by '
-          "today's publish gates, see the warnings"}.',
+      '${flagged == 0 ? '' : ', but $flagged cell(s) would be refused by '
+          "today's publish gates (see the warnings)"}.',
     );
     _warnRefusable(
       outcome.icuRejected,

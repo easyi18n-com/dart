@@ -1,8 +1,10 @@
 exit|0
-out|Scanned 1 file(s): 2 extractable tr() string(s).
+out|Scanned 1 file(s): 3 extractable tr() string(s).
 out|1 new since last push:
-out|  + "Goodbye"
+out|  + "Menu"  (ctx: title)
+out|1 edited since last push (push keeps the key and updates its text):
+out|  ~ "Retired copy" -> "Goodbye"
 out|1 orphan(s) - in the lockfile but no longer in code (translations are kept; pass --prune to drop from the lockfile):
-out|  - "Retired copy"
+out|  - "Gone"  (ctx: button)
 err|warning: 1 tr() call(s) with a non-literal source - these rely on runtime auto-capture, not static extraction:
 out|  lib/app.dart:4  c.tr(name)

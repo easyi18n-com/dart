@@ -192,6 +192,62 @@ void main() {
       if (r.url.path == '/v1/projects/proj_abc/sync') r,
   ];
 
+  for (final (mc, ceiling, suggested, next) in [
+    (696, 50, 1, 'authorize'),
+    (842, 50, 2, 'authorize'),
+    (42000, 50, 50, 'authorize'),
+    (1000, 1, 1, 'authorize'),
+    (1001, 1, null, 'ceiling_below_estimate'),
+    (696, 0, null, 'ingests_disabled'),
+    (0, 0, null, 'ingests_disabled'),
+    (0, 50, null, 'sync'),
+  ]) {
+    test('preview suggestion mc=$mc ceiling=$ceiling', () async {
+      dryRun['estimatedCredits'] = mc;
+      final harness = await start(environment: {
+        'EASYI18N_TOKEN': 'eik_test',
+        'EASYI18N_MCP_MAX_CREDITS': '$ceiling',
+      });
+      final result = await harness.call('sync_preview');
+      expect(result.isError, isNot(true));
+      expect(result.structuredContent!['suggested_max_credits'], suggested);
+      expect(result.structuredContent!['next'], next);
+      expect(result.structuredContent!['estimated_credits'], mc / 1000);
+      expect(requests.where((r) => r.url.path == '/v1/operations'), isEmpty);
+      final text = (result.content.single as TextContent).text;
+      expect(text, contains('next: $next'));
+      if (suggested != null) {
+        expect(suggested, isA<int>());
+        expect(text, contains('{action: translate, max_credits: $suggested}'));
+        expect(text, contains('suggested_max_credits: $suggested;'));
+        final authorized = await harness.call('authorize', {'action': 'translate', 'max_credits': suggested});
+        expect(authorized.isError, isNot(true));
+        expect(authorized.structuredContent!['max_credits'], suggested);
+        final post = requests.singleWhere((r) => r.url.path == '/v1/operations');
+        expect(jsonDecode(post.body)['max_credits'], suggested);
+      } else {
+        expect(text, isNot(contains('next: authorize')));
+        expect(text, isNot(contains('max_credits:')));
+        if (next == 'ingests_disabled' || next == 'ceiling_below_estimate') {
+          expect(text, contains('Only the human can'));
+          expect(text, contains('EASYI18N_MCP_MAX_CREDITS'));
+        }
+      }
+    });
+  }
+
+  test('blocked sync previews suggest no authorization amount', () async {
+    formats = [];
+    final harness = await start();
+    for (final cap in [false, true]) {
+      dryRun['wouldExceedKeyCap'] = cap;
+      final result = await harness.call('sync_preview');
+      expect(result.structuredContent!['next'], cap ? 'plan_limit' : 'output_format');
+      expect(result.structuredContent!.containsKey('suggested_max_credits'), isFalse);
+      expect((result.content.single as TextContent).text, isNot(contains('max_credits:')));
+    }
+  });
+
   for (final free in [false, true]) {
     test('failed sync retries under the same attempt free=$free', () async {
       if (free) dryRun['estimatedCredits'] = 0;
@@ -288,6 +344,71 @@ void main() {
           dir.path, null, ['Localizable.xcstrings', 'Shortcuts.xcstrings']),
       'local_owns',
     );
+  });
+
+  // #3035: MCP clips each string of a list at 200 characters (§4.4), and a
+  // refusal of the union of `catalogs:` can say what to do past that, so it
+  // goes in details too.
+  group('doctor on a catalogs: refusal of sync_preview', () {
+    String clipped(String refusal) =>
+        refusal.length > 200 ? '${refusal.substring(0, 200)}…' : refusal;
+
+    String catalog(String base, List<String> keys) => jsonEncode({
+      'sourceLanguage': base,
+      'version': '1.0',
+      'strings': {for (final k in keys) k: <String, Object?>{}},
+    });
+
+    /// The doctor finding of the union and the sync_preview refusal of a
+    /// tree of two catalogs.
+    Future<(Map<Object?, Object?>, Map<String, Object?>)> both(
+        Map<String, String> files) async {
+      final harness = await start(
+        config: 'projectId: proj_abc\nformat: xcstrings\ncatalogs:\n'
+            '${[for (final name in files.keys) '  - $name\n'].join()}',
+        files: files,
+      );
+      final report = await harness.call('doctor');
+      final found = (report.structuredContent!['findings'] as List)
+          .cast<Map<Object?, Object?>>()
+          .singleWhere((f) => f['check'] == 'catalog' && f['subject'] == 'catalogs');
+      return (found, errorOf(await harness.call('sync_preview')));
+    }
+
+    test('a key two files hold fails with the refusal of the sync, its '
+        'remedy within the MCP cap', () async {
+      const r = 'App/Resources/';
+      final (found, error) = await both({
+        '${r}Localizable.xcstrings': catalog('en', ['welcome_title', 'hi']),
+        '${r}InfoPlist.xcstrings': catalog('en', ['welcome_title']),
+      });
+      expect(error['code'], 'catalog_key_collision');
+      final refusal = error['message'] as String;
+      expect(found['level'], 'fail');
+      expect(found['message'], clipped(refusal));
+      // The clip is what hides the remedy from the message.
+      const remedy = 'Rename it in one of them.';
+      expect(found['message'], isNot(contains(remedy)));
+      expect(found['details'], [remedy]);
+      expect(refusal, contains(' $remedy Nothing was sent or written.'));
+    });
+
+    test('two base languages fail with the refusal of the sync, its rule '
+        'within the MCP cap', () async {
+      const l = 'MyApp/Sources/Features/Onboarding/Localization/Resources/';
+      final (found, error) = await both({
+        '${l}Localizable.xcstrings': catalog('en', ['welcome_title', 'hi']),
+        '${l}InfoPlist.xcstrings': catalog('fr', ['other']),
+      });
+      expect(error['code'], 'catalog_base_language_mismatch');
+      final refusal = error['message'] as String;
+      expect(found['level'], 'fail');
+      expect(found['message'], clipped(refusal));
+      const rule = 'A project has one base language.';
+      expect(found['message'], isNot(contains(rule)));
+      expect(found['details'], [rule]);
+      expect(refusal, contains(' $rule Nothing was sent or written.'));
+    });
   });
 
   group('sync_preview', () {

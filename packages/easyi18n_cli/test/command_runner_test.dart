@@ -5,7 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:args/command_runner.dart' show Command, UsageException;
+import 'package:args/command_runner.dart' show Command;
 // Through the barrel, not `src/`: it is the package's public surface, and
 // nothing else in the suite imports it, so a dropped `export` would otherwise
 // go unnoticed until an embedder hit it.
@@ -13,6 +13,7 @@ import 'package:easyi18n_cli/easyi18n_cli.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'support/outcome.dart';
 import 'support/transcript.dart';
 
 /// The first suite in this package that builds the real
@@ -81,20 +82,25 @@ void main() {
     ['--version', 'rollback'],
     ['status', '--version'],
   ]) {
-    test('easyi18n ${args.join(' ')} is a usage error', () {
+    test('easyi18n ${args.join(' ')} is a usage error', () async {
+      final transcript = Transcript();
+      final runner = Easyi18nCommandRunner(
+        logger: CliLogger(out: transcript.out, err: transcript.err),
+      );
       expect(
-        invoke(args),
-        throwsA(
-          isA<UsageException>().having(
-            (e) => e.message,
-            'message',
-            contains('--version'),
-          ),
-        ),
+        await outcomeOf(runner.run(args)),
+        64,
         reason:
             'answering --version here exits 0 without running the command, so '
             'a script reads a no-op as success',
       );
+      final command = args.firstWhere((arg) => !arg.startsWith('-'));
+      expect(transcript.records.first, (
+        channel: 'err',
+        line: '--version cannot be combined with a command. Run `easyi18n '
+            '--version` on its own, or drop the flag to run `$command`.',
+      ));
+      expect(transcript.records.map((r) => r.channel).toSet(), {'err'});
     });
   }
 

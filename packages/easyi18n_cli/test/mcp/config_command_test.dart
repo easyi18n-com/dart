@@ -3,11 +3,11 @@ library;
 
 import 'dart:convert';
 
-import 'package:args/command_runner.dart';
 import 'package:easyi18n_cli/easyi18n_cli.dart';
 import 'package:easyi18n_cli/src/mcp/client_config.dart' show codexWorkflowNote;
 import 'package:test/test.dart';
 
+import '../support/outcome.dart';
 import '../support/transcript.dart';
 
 // Pinned to the binary that prints it: while npm's `latest` trailed `next`, an
@@ -197,33 +197,37 @@ void main() {
     },
   );
 
+  /// What a text run hands its caller: the code, or what it threw, and the
+  /// lines it printed on each channel.
+  Future<({Object? code, List<String> err, List<String> out})> textRun(
+      List<String> args) async {
+    final transcript = Transcript();
+    final runner = Easyi18nCommandRunner(
+      logger: CliLogger(out: transcript.out, err: transcript.err),
+    );
+    final code = await outcomeOf(runner.run(args));
+    List<String> on(String channel) =>
+        [for (final r in transcript.records) if (r.channel == channel) r.line];
+    return (code: code, err: on('err'), out: on('out'));
+  }
+
   test('an unknown client is a usage error naming the allowed ones', () async {
-    await expectLater(
-      _invoke(['mcp', 'config', '--client', 'notepad']),
-      throwsA(
-        isA<UsageException>().having(
-          (e) => e.toString(),
-          'toString',
-          contains('claude-desktop'),
-        ),
-      ),
-    );
-    await expectLater(
-      _invoke(['mcp', 'config']),
-      throwsA(isA<UsageException>()),
-    );
+    final unknown = await textRun(['mcp', 'config', '--client', 'notepad']);
+    expect(unknown.code, 64);
+    expect(unknown.err.first,
+        '"notepad" is not an allowed value for option "--client".');
+    expect(unknown.err.join('\n'), contains('claude-desktop'));
+    expect(unknown.out, isEmpty);
+    final bare = await textRun(['mcp', 'config']);
+    expect(bare.code, 64);
+    expect(bare.err.first, contains('--client is required'));
+    expect(bare.out, isEmpty);
   });
 
   test('a mistyped subcommand is a usage error, not a server', () async {
-    await expectLater(
-      _invoke(['mcp', 'conifg']),
-      throwsA(
-        isA<UsageException>().having(
-          (e) => e.message,
-          'message',
-          contains('conifg'),
-        ),
-      ),
-    );
+    final result = await textRun(['mcp', 'conifg']);
+    expect(result.code, 64);
+    expect(result.err.first, contains('conifg'));
+    expect(result.out, isEmpty);
   });
 }

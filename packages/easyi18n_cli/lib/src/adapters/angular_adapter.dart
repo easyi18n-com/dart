@@ -38,9 +38,18 @@ Map<String, String>? angularMessages(Object? decoded) {
 /// the source text, in decimal.
 final RegExp _digest = RegExp(r'^\d{12,19}$');
 
-/// How the extractor writes a plural or select it lifts out of a message:
-/// the whole text is the ICU, its variable named `VAR_PLURAL`, `VAR_SELECT`…
+/// How the extractor writes a plural or select message, whole or lifted out
+/// of another: the whole text is the ICU, its variable named `VAR_PLURAL`,
+/// `VAR_SELECT`…
 final RegExp _wholeIcu = RegExp(r'^\{VAR_\w+,');
+
+/// Where a message holds a plural or select it lifts out: `{$ICU}`,
+/// `{$ICU_1}`…
+final RegExp _icuToken = RegExp(r'\{\$ICU(?:_\d+)?\}');
+
+/// A message of nothing but spaces or line breaks around one plural or
+/// select: the element holds a whole plural written over lines.
+final RegExp _spacedIcu = RegExp(r'^\s*\{\$ICU\}\s*$');
 
 /// The Angular file-first adapter (#2100): the `messages.json` that
 /// `ng extract-i18n` writes is the truth, and `pull` writes each translation
@@ -169,20 +178,17 @@ class AngularAdapter implements StackAdapter {
       return;
     }
     if (messages == null) return;
-    // A plural or select nested in a message is a message of its own, whose
-    // id Angular derives from its text and takes no @@id.
-    final icu = [
-      for (final e in messages.entries)
-        if (_digest.hasMatch(e.key) && _wholeIcu.hasMatch(e.value)) e.key,
-    ];
+    final nested = _nestedIcus(messages);
     final digests = [
       for (final id in messages.keys)
-        if (_digest.hasMatch(id) && !icu.contains(id)) id,
+        if (_digest.hasMatch(id) && !nested.contains(id)) id,
     ];
     if (digests.isEmpty) {
+      // Each digest left is a plural or select nested in a message.
+      final derived = messages.keys.where(_digest.hasMatch).length;
       findings.ok('ids', path,
-          '${messages.length - icu.length} custom id(s), no digest'
-          '${icu.isEmpty ? '' : '; ${icu.length} plural or select message(s) '
+          '${messages.length - derived} custom id(s), no digest'
+          '${derived == 0 ? '' : '; $derived plural or select message(s) '
               'keep the id Angular derives from their text'}');
       return;
     }
@@ -195,6 +201,36 @@ class AngularAdapter implements StackAdapter {
           ...digests.take(10),
           if (digests.length > 10) 'and ${digests.length - 10} more',
         ]);
+  }
+
+  /// The plurals and selects Angular lifted out of another message, which
+  /// take no @@id. The extractor writes messages in the order they start in
+  /// the templates, so the ones a message lifts follow it, among the
+  /// messages of its children's i18n attributes, except one it starts with,
+  /// which comes just before it. A message of spaces around one is a whole
+  /// plural over lines, which takes an @@id once the spaces go: not lifted.
+  static Set<String> _nestedIcus(Map<String, String> messages) {
+    final ids = messages.keys.toList();
+    final texts = messages.values.toList();
+    final nested = <String>{};
+    var open = 0; // the ICUs the last message lifts that are still to come
+    var spaced = false;
+    for (var i = 0; i < texts.length; i++) {
+      final tokens = _icuToken.allMatches(texts[i]).length;
+      if (tokens > 0) {
+        open = tokens - (texts[i].startsWith(r'{$ICU}') ? 1 : 0);
+        spaced = _spacedIcu.hasMatch(texts[i]);
+      } else if (_wholeIcu.hasMatch(texts[i])) {
+        final next = i + 1 < texts.length ? texts[i + 1] : '';
+        if (next.startsWith(r'{$ICU}')) {
+          if (!_spacedIcu.hasMatch(next)) nested.add(ids[i]);
+        } else if (open > 0) {
+          open--;
+          if (!spaced) nested.add(ids[i]);
+        }
+      }
+    }
+    return nested;
   }
 
   static String _extraction(Easyi18nConfig config) {

@@ -11,19 +11,33 @@ void reportExtraction(CliLogger log, ExtractionResult ex, LockfileDiff diff) {
     '${ex.units.length} extractable tr() string(s).',
   );
 
-  if (diff.added.isNotEmpty) {
-    log.info('${diff.added.length} new since last push:');
-    for (final u in diff.added) {
+  final fresh = diff.newUnits;
+  if (fresh.isNotEmpty) {
+    log.info('${fresh.length} new since last push:');
+    for (final u in fresh) {
       log.detail('+ ${_fmt(u.source, u.ctx)}');
     }
   }
 
-  if (diff.removed.isNotEmpty) {
+  if (diff.edits.isNotEmpty) {
     log.info(
-      '${diff.removed.length} orphan(s) - in the lockfile but no longer in '
+      '${diff.edits.length} edited since last push '
+      '(push keeps the key and updates its text):',
+    );
+    for (final e in diff.edits) {
+      log.detail(
+        '~ "${ellipsize(e.previous.source)}" -> ${_fmt(e.unit.source, e.unit.ctx)}',
+      );
+    }
+  }
+
+  final orphans = diff.orphans;
+  if (orphans.isNotEmpty) {
+    log.info(
+      '${orphans.length} orphan(s) - in the lockfile but no longer in '
       'code (translations are kept; pass --prune to drop from the lockfile):',
     );
-    for (final u in diff.removed) {
+    for (final u in orphans) {
       log.detail('- ${_fmt(u.source, u.ctx)}');
     }
   }

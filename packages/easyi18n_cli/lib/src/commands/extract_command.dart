@@ -55,8 +55,11 @@ class ExtractCommand extends Command<int> with JsonPresenter {
       output.emit(result.toJson());
     }
 
-    if ((results['fail-on-orphans'] as bool) && result.orphans > 0) {
-      _logger.error('${result.orphans} orphan(s) found.');
+    // The exit code still counts the old text of an edit (#2010 left it
+    // alone): the lockfile keeps it until a push sends the edit (#3125).
+    final stale = result.diff.removed.length;
+    if ((results['fail-on-orphans'] as bool) && stale > 0) {
+      _logger.error('$stale lockfile string(s) no longer in code.');
       return 1;
     }
     return 0;

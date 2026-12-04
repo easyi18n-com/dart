@@ -55,10 +55,11 @@ class ExtractResult {
   final String baseUrl;
 
   int get total => extraction.units.length;
-  int get added => diff.added.length;
-  int get orphans => diff.removed.length;
+  int get added => diff.newUnits.length;
+  int get orphans => diff.orphans.length;
+  int get edited => diff.edits.length;
 
-  /// [offset] pages the two lists: an index into the extraction's own order,
+  /// [offset] pages the lists: an index into the extraction's own order,
   /// which is stable for a given tree, so a caller that hit the MCP output
   /// budget can ask for the rest (spec section 4.4).
   ///
@@ -74,6 +75,15 @@ class ExtractResult {
       'total': total,
       'added': added,
       'orphans': orphans,
+      'edited': edited,
+      'edits': [
+        for (final e in diff.edits.skip(offset).take(limit))
+          {
+            'source': e.unit.source,
+            'previous_source': e.previous.source,
+            'ctx': e.unit.ctx,
+          },
+      ],
       'dynamics_count': extraction.dynamics.length,
       'dynamics': [
         for (final d in extraction.dynamics.skip(offset).take(limit))

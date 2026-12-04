@@ -10,6 +10,7 @@ import 'package:args/command_runner.dart';
 import 'package:easyi18n_cli/easyi18n_cli.dart';
 import 'package:test/test.dart';
 
+import 'support/outcome.dart';
 import 'support/transcript.dart';
 
 void main() {
@@ -82,7 +83,7 @@ void main() {
     ]);
   });
 
-  test('JSON preserves the exception exit code, text still throws', () async {
+  test('JSON preserves the exception exit code, text prints it', () async {
     final result = await invoke(['probe', '--json'], configure: (runner) {
       runner.addCommand(_Probe(runner.output, fail: true));
     });
@@ -94,9 +95,11 @@ void main() {
       'message': 'offline', 'code': 'cli_error',
       'statusCode': null, 'retryable': false,
     });
-    expect(invoke(['probe'], configure: (runner) {
-      runner.addCommand(_Probe(runner.output, fail: true));
-    }), throwsA(isA<CliException>()));
+    final t = Transcript();
+    final runner = Easyi18nCommandRunner(output: CliOutput(out: t.out, err: t.err));
+    runner.addCommand(_Probe(runner.output, fail: true));
+    expect(await outcomeOf(runner.run(['probe'])), 3);
+    expect(t.records, [(channel: 'err', line: 'error: offline')]);
   });
 
   test('the public runner constructor remains extensible', () async {
@@ -152,20 +155,26 @@ void main() {
           check: (payload) => expect(payload['error']['code'], 'usage_error'));
     });
 
-    for (final args in [
-      ['status', '--bogus'],
-      ['status', '--bogus', '--', '--json'],
-      ['status', '--jsonx'],
-      ['status', '--json=true'],
+    for (final (args, message) in [
+      (['status', '--bogus'], 'Could not find an option named "--bogus".'),
+      (['status', '--bogus', '--', '--json'],
+        'Could not find an option named "--bogus".'),
+      (['status', '--jsonx'], 'Could not find an option named "--jsonx".'),
+      (['status', '--json=true'], 'Flag option "--json" should not be given a value.'),
       // The parser read `--json` as the value of --config, so the flag is off.
-      ['--version', '--config', '--json', 'status'],
+      (['--version', '--config', '--json', 'status'],
+        '--version cannot be combined with a command. Run `easyi18n --version` '
+            'on its own, or drop the flag to run `status`.'),
     ]) {
-      test('easyi18n ${args.join(' ')} stays a thrown usage error', () async {
+      test('easyi18n ${args.join(' ')} stays a text usage error', () async {
         final transcript = Transcript();
         final output = CliOutput(out: transcript.out, err: transcript.err);
-        await expectLater(Easyi18nCommandRunner(output: output).run(args),
-            throwsA(isA<UsageException>()));
-        expect(transcript.records, isEmpty);
+        expect(await outcomeOf(Easyi18nCommandRunner(output: output).run(args)),
+            64);
+        expect(transcript.records.first, (channel: 'err', line: message));
+        expect(transcript.records.map((r) => r.channel).toSet(), {'err'});
+        expect(transcript.records.map((r) => r.line),
+            contains(startsWith('Usage: easyi18n')));
         expect(output.json, isFalse);
       });
     }
@@ -175,10 +184,12 @@ void main() {
       final output = CliOutput(out: t.out, err: t.err);
       final runner = Easyi18nCommandRunner(output: output);
       expect(await runner.run(['status', '--json', '--bogus']), 64);
-      await expectLater(runner.run(['status', '--bogus']),
-          throwsA(isA<UsageException>()));
+      expect(await outcomeOf(runner.run(['status', '--bogus'])), 64);
       expect(output.json, isFalse);
-      expect(t.records, hasLength(1));
+      expect(t.records.first.channel, 'out');
+      expect(t.records.skip(1).first,
+          (channel: 'err', line: 'Could not find an option named "--bogus".'));
+      expect(t.records.skip(1).map((r) => r.channel).toSet(), {'err'});
     });
 
     test('a credential echoed by the parser is redacted in the record', () async {
@@ -265,6 +276,40 @@ void main() {
         } finally { fixture.deleteSync(recursive: true); }
       });
     }
+
+    // A disk error in text mode is one redacted line and exit 1, the record
+    // --json already answered (#2057). The directory name is a made-up string
+    // in the shape of a credential.
+    test('a config that does not decode is one error line in text mode', () async {
+      const key = 'eik_0123456789abcdefghij';
+      final fixture = Directory('${snapshotDir.path}/undecodable')..createSync();
+      addTearDown(() => fixture.deleteSync(recursive: true));
+      File('${fixture.path}/$key/easyi18n.yaml')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([0xff, 0xfe, 0x00]);
+      Future<ProcessResult> run(List<String> args) => Process.run(
+          Platform.resolvedExecutable,
+          ['--disable-dart-dev', snapshot.path, ...args,
+            '--config', '$key/easyi18n.yaml'],
+          workingDirectory: fixture.path);
+      final line = RegExp(r'^error: (FileSystemException: [^\n]*'
+          r"path = '\[REDACTED\]/easyi18n\.yaml')\n$");
+      final messages = <String>{};
+      for (final command in ['status', 'pull']) {
+        final result = await run([command]);
+        expect(result.exitCode, 1, reason: '$command: ${result.stderr}');
+        expect(result.stdout, isEmpty);
+        expect(result.stderr, matches(line), reason: command);
+        messages.add(line.firstMatch(result.stderr as String)![1]!);
+      }
+      final json = await run(['status', '--json']);
+      expect(json.exitCode, 1);
+      expect(json.stderr, isEmpty);
+      expect(jsonDecode(json.stdout as String), {
+        'error': {'message': messages.single, 'code': 'file_system',
+          'statusCode': null, 'retryable': false},
+      });
+    });
 
     test('stdout is JSON and has no stray process writes', () async {
       for (final row in [
@@ -355,17 +400,52 @@ void main() {
 
     test('a usage error without a key prints the exception unchanged', () async {
       const args = ['sync', '--on-conflict', 'bogus'];
-      final sinks = CliOutput(out: StringBuffer(), err: StringBuffer());
-      final thrown = await Easyi18nCommandRunner(output: sinks)
-          .run(args)
-          .then<Object?>((_) => null, onError: (Object error) => error);
-      expect(thrown, isA<UsageException>());
+      final err = StringBuffer();
+      final runner = Easyi18nCommandRunner(
+          output: CliOutput(out: StringBuffer(), err: err));
+      expect(await outcomeOf(runner.run(args)), 64);
+      // The parser hands over the command's usage without its description.
+      final usage = runner.commands['sync']!.usage;
+      final unchanged = UsageException(
+          '"bogus" is not an allowed value for option "--on-conflict".',
+          usage.substring(usage.indexOf('Usage: ')));
+      expect('$err', '$unchanged\n');
       final result = await Process.run(Platform.resolvedExecutable,
         ['--disable-dart-dev', snapshot.path, ...args]);
       expect(result.exitCode, 64);
       expect(result.stdout, isEmpty);
-      expect(result.stderr, '$thrown\n');
+      expect(result.stderr, '$err');
     });
+
+    // #2974: in text mode the runner prints what the executable prints and
+    // returns its code, so a caller of the library example ends the same way
+    // instead of in a stack trace and exit 255. Neither directory holds the
+    // config, so both read the same relative path and fail on it.
+    for (final (args, code, stderr) in [
+      (['status', '--config', 'nope.yaml'], 1,
+        startsWith('error: No easyi18n.yaml found at nope.yaml.\n'
+            "Run 'easyi18n init' to create one.\n")),
+      (['status', '--bogus'], 64,
+        startsWith('Could not find an option named "--bogus".\n\n'
+            'Usage: easyi18n status')),
+    ]) {
+      test('easyi18n ${args.join(' ')} returns $code in process with the '
+          'lines of the executable', () async {
+        final out = StringBuffer();
+        final err = StringBuffer();
+        final runner = Easyi18nCommandRunner(output: CliOutput(out: out, err: err));
+        expect(await outcomeOf(runner.run(args)), code,
+            reason: 'run must return the code, not throw');
+        expect('$out', isEmpty);
+        expect('$err', stderr);
+        final result = await Process.run(Platform.resolvedExecutable,
+          ['--disable-dart-dev', snapshot.path, ...args],
+          workingDirectory: snapshotDir.path);
+        expect(result.exitCode, code);
+        expect(result.stdout, isEmpty);
+        expect(result.stderr, '$err');
+      });
+    }
   }, timeout: const Timeout(Duration(minutes: 2)));
 
 }

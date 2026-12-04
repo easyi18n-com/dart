@@ -32,3 +32,16 @@ int authorizedCredits(int estimateMc, int cap) {
   const denominator = 5 * kMillicreditsPerCredit;
   return min((estimateMc * 6 + denominator - 1) ~/ denominator, cap);
 }
+
+/// Guidance shared by both previews; a blocked preview suggests no spend.
+String previewAuthorizationText(int? suggested, String next) {
+  if (suggested != null) {
+    return 'suggested_max_credits: $suggested; copy to authorize '
+        '{action: translate, max_credits: $suggested}\n';
+  }
+  if (next == 'ingests_disabled' || next == 'ceiling_below_estimate') {
+    return 'The local ceiling prevents this ingest. Only the human can '
+        'change EASYI18N_MCP_MAX_CREDITS in the MCP client config.\n';
+  }
+  return '';
+}

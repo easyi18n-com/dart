@@ -159,6 +159,14 @@
       "ctx": null,
       "canonical": "Hi there",
       "token": "d957387f995819d57dbc48ef633d5b093b893f4cba750ee818c32a88c01b473e"
+    },
+    {
+      "name": "text_nfc_unicode17_mark_order",
+      "kind": "text",
+      "source": "x᫞̖́",
+      "ctx": null,
+      "canonical": "x᫞̖́",
+      "token": "437220f0ceb6b7e52cd42018a06f9578f1cfd6df808395503ba12ee2e14174a4"
     }
   ],
   "bundles": [

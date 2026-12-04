@@ -233,7 +233,7 @@ CallToolResult _published(PublishOutcome outcome, PublishFilters filters) {
             : 'publish: ${outcome.versionId} is live '
                 '(${outcome.keyCount} key(s))'
                 '${refused == 0 ? '' : ', $refused cell(s) refused by the '
-                    'ICU or markup gates — see refused'}. Run pull to write '
+                    'ICU or markup gates (see refused)'}. Run pull to write '
                 'the files.',
       ),
     ],

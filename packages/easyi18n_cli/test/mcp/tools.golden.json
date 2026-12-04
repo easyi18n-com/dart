@@ -422,7 +422,7 @@
         },
         "limit": {
           "type": "integer",
-          "description": "Maximum units and dynamics listed. Defaults to 100."
+          "description": "Maximum units, edits and dynamics listed. Defaults to 100."
         },
         "offset": {
           "type": "integer",

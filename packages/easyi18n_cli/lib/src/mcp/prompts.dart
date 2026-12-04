@@ -31,7 +31,7 @@ Goal: take this repository from zero to "ready to translate".
    approval link; your next call uses it, no restart. For CI, or an agent
    that must not spend without an approval, they create the project at
    https://app.easyi18n.com and an **Agent key** in it instead (Project →
-   Settings → API keys → New API key, Used by "AI agent": scopes read,
+   Settings → API keys → New API key, Approval "Ask first": scopes read,
    translate, publish — add write if languages will be added from this
    agent; agent keys need a human approval in the dashboard for every spend
    and publish) and put it in this client's config as EASYI18N_TOKEN. Never
@@ -109,10 +109,13 @@ const String translatePrompt = r'''
    import (setup step 4), so go to step 4.
 2. If C is 0 there is nothing to approve: push or sync without operation_id
    (the server accepts only if nothing turns out billable; a 403 with an
-   estimate means it did — continue below with that C). Otherwise authorize
-   {action: translate, max_credits: ceil(C × 1.2)}. The server and the local
-   ceiling settle M; if the tool aborts with ceiling_below_estimate, tell the
-   human how to raise EASYI18N_MCP_MAX_CREDITS and stop. Show the human:
+   estimate means it did — preview again). Otherwise copy the preview's
+   suggested_max_credits to authorize {action: translate, max_credits: M}.
+   M is that integer suggestion, not the decimal estimated_credits; it
+   includes the 20 % margin and local ceiling. max_credits is a strict limit.
+   If next is ingests_disabled or ceiling_below_estimate, tell the human
+   only they can change EASYI18N_MCP_MAX_CREDITS and stop. If authorize
+   aborts with ceiling_below_estimate, stop for the same reason. Show the human:
    "Translate N strings for ~C credits, charged at most M. Approve here:
    <approval_url>". Then, in the same turn and without ending it, call
    authorize {operation_id} — never a new authorize without operation_id. It

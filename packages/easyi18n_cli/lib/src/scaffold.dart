@@ -28,21 +28,33 @@ const String kInternetPermission = 'android.permission.INTERNET';
 /// Derived CLI state dir (`CliState.dirName`) — cache, never committed.
 const String kStateIgnoreEntry = '.easyi18n/';
 
+/// The parse error, with its line and column, of a pubspec that does not
+/// load as YAML; null when it loads. init leaves such a file as it is
+/// instead of stacking keys on it (#2565).
+String? pubspecLoadError(String pubspec) {
+  try {
+    loadYaml(pubspec);
+    return null;
+  } on YamlException catch (e) {
+    return e.toString().split('\n').first;
+  }
+}
+
 /// Adds `easyi18n: ^x.y.z` under `dependencies:`, or raises the constraint
 /// an earlier init wrote ([outdatedRuntimeConstraint]). Null when the
 /// package is already a dependency in any other form (version, path, git,
 /// override).
 String? addRuntimeDependency(String pubspec) {
   if (outdatedRuntimeConstraint(pubspec) != null) {
-    // The line as init wrote it, or hand-quoted / commented since; a flow
-    // mapping (`{easyi18n: ^0.1.0}`) has no such line and is left alone.
-    final line = RegExp(r'^(\s+easyi18n:\s*)(["\x27]?)\^0\.[12]\.[^\s"\x27#]*\2',
-        multiLine: true);
-    if (!line.hasMatch(pubspec)) return null;
-    return pubspec.replaceFirstMapped(
-        line, (m) => '${m.group(1)}$kRuntimeDependency');
+    // One scalar however it is written: inside a flow mapping, quoted, or
+    // with a comment after it, which stays.
+    final deps = _tryLoadMap(pubspec)!.nodes['dependencies']! as YamlMap;
+    final span = deps.nodes['easyi18n']!.span;
+    return pubspec.replaceRange(
+        span.start.offset, span.end.offset, kRuntimeDependency);
   }
-  return _addDependency(pubspec, 'easyi18n', ['  easyi18n: $kRuntimeDependency']);
+  const entry = 'easyi18n: $kRuntimeDependency';
+  return _addDependency(pubspec, 'easyi18n', entry, const [entry]);
 }
 
 /// The `easyi18n:` constraint when it is a `^0.1.x` or `^0.2.x` from an
@@ -67,62 +79,79 @@ String? staleRuntimeConstraint(String pubspec) {
 /// `GlobalMaterialLocalizations.delegates` (what [localizeApp] writes) lives
 /// in. Null when already a dependency.
 String? addLocalizationsDependency(String pubspec) => _addDependency(
-      pubspec, 'flutter_localizations',
-      ['  flutter_localizations:', '    sdk: flutter'],
+      pubspec, 'flutter_localizations', 'flutter_localizations: {sdk: flutter}',
+      const ['flutter_localizations:', '  sdk: flutter'],
     );
 
-String? _addDependency(String pubspec, String name, List<String> entry) {
+/// Adds [name] to `dependencies:` in the style the section has: [flow]
+/// inside a flow mapping, the [block] lines under a block one.
+String? _addDependency(
+    String pubspec, String name, String flow, List<String> block) {
   final doc = _tryLoadMap(pubspec);
-  final deps = doc?['dependencies'];
-  if (deps is Map && deps.containsKey(name)) return null;
-
-  final lines = pubspec.split('\n');
-  final depsIndex = lines.indexWhere((l) => l.trimRight() == 'dependencies:');
-  if (depsIndex >= 0) {
-    lines.insertAll(depsIndex + 1, entry);
-    return lines.join('\n');
+  final deps = doc?.nodes['dependencies'];
+  if (deps is YamlMap && deps.containsKey(name)) return null;
+  if (deps == null) {
+    return '${_closeBlock(pubspec)}'
+        'dependencies:\n'
+        '${block.map((l) => '  $l').join('\n')}\n';
   }
-  return '${_closeBlock(pubspec)}'
-      'dependencies:\n'
-      '${entry.join('\n')}\n';
+  return deps is YamlMap && deps.style == CollectionStyle.FLOW
+      ? _flowAppend(pubspec, deps, flow)
+      : _underKey(pubspec, doc!, 'dependencies', block);
 }
 
-/// Registers the assets floor dir under `flutter: assets:`. Null when already
-/// listed.
+/// Registers the assets floor dir under `flutter: assets:`, in the style
+/// each of the two has. Null when already listed.
 String? addAssetsFloor(String pubspec) {
   final doc = _tryLoadMap(pubspec);
-  final flutter = doc?['flutter'];
-  if (flutter is Map) {
-    final assets = flutter['assets'];
-    if (assets is List && assets.contains(kAssetsFloorDir)) return null;
-  }
-
-  final lines = pubspec.split('\n');
-  final flutterIndex = lines.indexWhere((l) => l.trimRight() == 'flutter:');
-  if (flutterIndex < 0) {
+  final flutter = doc?.nodes['flutter'];
+  final assets = flutter is YamlMap ? flutter.nodes['assets'] : null;
+  if (assets is YamlList && assets.contains(kAssetsFloorDir)) return null;
+  if (flutter == null) {
     return '${_closeBlock(pubspec)}'
         'flutter:\n'
         '  assets:\n'
         '    - $kAssetsFloorDir\n';
   }
+  if (assets is YamlList && assets.style == CollectionStyle.FLOW) {
+    return _flowAppend(pubspec, assets, kAssetsFloorDir);
+  }
+  if (assets != null) {
+    return _underKey(
+        pubspec, flutter as YamlMap, 'assets', const ['- $kAssetsFloorDir']);
+  }
+  return flutter is YamlMap && flutter.style == CollectionStyle.FLOW
+      ? _flowAppend(pubspec, flutter, 'assets: [$kAssetsFloorDir]')
+      : _underKey(
+          pubspec, doc!, 'flutter', const ['assets:', '  - $kAssetsFloorDir']);
+}
 
-  // Scan the flutter: block (until the next top-level key) for an assets: key.
-  var end = lines.length;
-  for (var i = flutterIndex + 1; i < lines.length; i++) {
-    final l = lines[i];
-    if (l.isNotEmpty && !l.startsWith(' ') && !l.startsWith('#')) {
-      end = i;
-      break;
-    }
+/// [src] with [entry] last in the flow collection [node]: after its last
+/// item, or alone between the brackets of an empty one.
+String _flowAppend(String src, YamlNode node, String entry) {
+  final items = node is YamlMap ? node.nodes.values : (node as YamlList).nodes;
+  if (items.isEmpty) {
+    final at = node.span.start.offset + 1;
+    return src.replaceRange(at, at, entry);
   }
-  for (var i = flutterIndex + 1; i < end; i++) {
-    if (lines[i].trimRight() == '  assets:') {
-      lines.insert(i + 1, '    - $kAssetsFloorDir');
-      return lines.join('\n');
-    }
-  }
-  lines.insert(flutterIndex + 1, '  assets:\n    - $kAssetsFloorDir');
-  return lines.join('\n');
+  final at = items.last.span.end.offset;
+  return src.replaceRange(at, at, ', $entry');
+}
+
+/// [src] with [lines] as the first children of [key] in the block mapping
+/// [parent]: right after the key's line, at the indent its children have,
+/// or two past the key's while it has none.
+String _underKey(String src, YamlMap parent, String key, List<String> lines) {
+  final keyNode =
+      parent.nodes.keys.cast<YamlNode>().firstWhere((k) => k.value == key);
+  final value = parent.nodes[key]!;
+  final indent = ' ' *
+      (value is YamlScalar
+          ? keyNode.span.start.column + 2
+          : value.span.start.column);
+  final eol = src.indexOf('\n', keyNode.span.end.offset);
+  final at = eol < 0 ? src.length : eol;
+  return src.replaceRange(at, at, lines.map((l) => '\n$indent$l').join());
 }
 
 /// Whether the app bundles the offline floor: the exact dir entry
@@ -490,10 +519,10 @@ class ScaffoldUnpatchable implements Exception {
   final String reason;
 }
 
-Map<Object?, Object?>? _tryLoadMap(String yaml) {
+YamlMap? _tryLoadMap(String yaml) {
   try {
     final doc = loadYaml(yaml);
-    return doc is Map ? doc : null;
+    return doc is YamlMap ? doc : null;
   } on YamlException {
     return null;
   }

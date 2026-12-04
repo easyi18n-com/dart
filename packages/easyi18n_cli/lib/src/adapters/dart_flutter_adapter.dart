@@ -189,6 +189,12 @@ class _FlutterInit {
       return;
     }
     var content = pubspec.readAsStringSync();
+    final loadError = pubspecLoadError(content);
+    if (loadError != null) {
+      context.report('skipped', pubspec.path,
+          'not valid YAML, fix it and run init again: $loadError');
+      return;
+    }
     var changed = false;
 
     final outdated = outdatedRuntimeConstraint(content);

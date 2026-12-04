@@ -115,8 +115,8 @@ class LoginStore {
     return true;
   }
 
-  /// A disk failure is a refusal: without --json the runner rethrows a
-  /// FileSystemException and `main` has no handler for it.
+  /// A disk failure is a refusal that names the file and says that nothing
+  /// was saved, rather than the bare `FileSystemException`.
   void _save(Map<String, Object?> logins) {
     try {
       _replace(logins);

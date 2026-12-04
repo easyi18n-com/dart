@@ -163,7 +163,8 @@ Future<CallToolResult> _send(
   }
   final scan = preview.scan;
   const PushRunner().writeLock(
-      scan.lockFile, projectId, scan.lock, scan.extraction, prune);
+      scan.lockFile, projectId, scan.lock, scan.extraction, prune,
+      sent: scan.units);
   return _pushed(preview,
       pushed: pushed,
       lockfileWritten: true,

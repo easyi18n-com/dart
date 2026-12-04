@@ -1,5 +1,5 @@
 {
-  "resolverVectorsVersion": 1,
+  "resolverVectorsVersion": 2,
   "_comment": "Golden parity vectors for the vendored resolver (message_resolver.dart, bundle_stack.dart, locale_match.dart). The SDK re-runs this exact JSON against its own copy (synced by tool/sync_contract.dart); drift on either side fails a test before it can ship a backend email and an app UI that resolve the same source differently. Do NOT regenerate silently — bump resolverVectorsVersion and add vectors.",
   "localeMatches": [
     { "name": "exact match wins", "requested": "es", "available": ["en", "es"], "expected": "es" },
@@ -15,21 +15,30 @@
   ],
   "available": ["en", "es"],
   "bundles": {
-    "en": { "messages": {}, "tokenIndex": {} },
+    "en": {
+      "messages": { "the_models": "The models" },
+      "tokenIndex": { "804518ccc9074aaadac6a527b158c67a55df67dba38b1f3411feab8cdf6d6c6b": "the_models" }
+    },
     "es": {
       "messages": {
         "reset_password_subject": "Restablece tu contraseña de easyi18n",
         "email_hi": "Hola {name}",
         "open_verb": "Abrir",
         "open_adjective": "Abierto",
-        "item_count": "{count, plural, one {# artículo} other {# artículos}}"
+        "item_count": "{count, plural, one {# artículo} other {# artículos}}",
+        "the_models": "Los modelos",
+        "can_translate": "puede traducir con.",
+        "to_translate": "· {n} por traducir"
       },
       "tokenIndex": {
         "ec96fb4b53e151218b88f2906d373f98533cb106ca443b554035fe9522efcf7e": "reset_password_subject",
         "d4930c209d26b5e8131740a136d67f4a4288b2d142ca9fced5b598f0f0a80e65": "email_hi",
         "7f2ca3f0f205f05c1a2aa410da78637f6680347d7ddd0690a960acfb399e9d60": "open_verb",
         "044c8a021c6d211232d12afac8f8108e18012f28bea8b26e02723e93a43d9d59": "open_adjective",
-        "2ec046c4ffaf217740c945095235894c228720964f3cb26635c58a65708313ef": "item_count"
+        "2ec046c4ffaf217740c945095235894c228720964f3cb26635c58a65708313ef": "item_count",
+        "804518ccc9074aaadac6a527b158c67a55df67dba38b1f3411feab8cdf6d6c6b": "the_models",
+        "e7ff83a1d6cfbf149b5d5b9b62b1b4ab944e5f3c3adef0d96b0ec18cae297664": "can_translate",
+        "be27a0c3cb373fa7d6a1ed25008fe56a325c648f208b366bbdde7acd69c68caf": "to_translate"
       }
     }
   },
@@ -107,6 +116,36 @@
       "source": "Reset your easyi18n password", "ctx": "email",
       "requested": "pt-BR", "expectedLocale": "en",
       "expected": "Reset your easyi18n password"
+    },
+    {
+      "name": "a trailing space of the call survives the trimmed message",
+      "source": "The models ",
+      "requested": "es", "expectedLocale": "es",
+      "expected": "Los modelos "
+    },
+    {
+      "name": "the base bundle keeps the trailing space of the call too",
+      "source": "The models ",
+      "requested": "en", "expectedLocale": "en",
+      "expected": "The models "
+    },
+    {
+      "name": "a leading space of the call survives the trimmed message",
+      "source": " can translate with.",
+      "requested": "es", "expectedLocale": "es",
+      "expected": " puede traducir con."
+    },
+    {
+      "name": "the edges of the call wrap the message rendered with args",
+      "source": " · {n} to translate", "args": { "n": 3 },
+      "requested": "es-MX", "expectedLocale": "es",
+      "expected": " · 3 por traducir"
+    },
+    {
+      "name": "an unpublished source keeps its edges once, not twice",
+      "source": " never published ",
+      "requested": "es", "expectedLocale": "es",
+      "expected": " never published "
     }
   ]
 }

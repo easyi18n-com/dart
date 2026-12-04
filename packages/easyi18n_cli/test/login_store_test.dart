@@ -250,8 +250,9 @@ void main() {
       expect(File(p.join(home.path, 'none.json')).existsSync(), isFalse);
     });
 
-    // Without --json the runner rethrows a FileSystemException and main has
-    // no handler for it: logout and login would end in a stack trace.
+    // A bare FileSystemException would name the temporary file and not say
+    // whether the store changed: the refusal names the store and that nothing
+    // was saved.
     test('a write the disk refuses is a refusal that names the file', () {
       write(v1({origin: {'token': 'eip_old'}}));
       File('${storeFile().path}.$pid.tmp').createSync();

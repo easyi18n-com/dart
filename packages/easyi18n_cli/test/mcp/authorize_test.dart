@@ -768,12 +768,57 @@ void main() {
       return harness.call('push_preview', {'langs': ['fr']});
     }
 
+    for (final (mc, ceiling, suggested, next) in [
+      (696, 50, 1, 'authorize'),
+      (842, 50, 2, 'authorize'),
+      (42000, 50, 50, 'authorize'),
+      (1000, 1, 1, 'authorize'),
+      (1001, 1, null, 'ceiling_below_estimate'),
+      (696, 0, null, 'ingests_disabled'),
+      (0, 0, null, 'ingests_disabled'),
+      (0, 50, null, 'push'),
+    ]) {
+      test('preview suggestion mc=$mc ceiling=$ceiling', () async {
+        estimateMc = mc;
+        final result = await preview({
+          'EASYI18N_TOKEN': 'eik_test',
+          'EASYI18N_MCP_MAX_CREDITS': '$ceiling',
+        });
+        expect(result.isError, isNot(true));
+        expect(result.structuredContent!['suggested_max_credits'], suggested);
+        expect(result.structuredContent!['next'], next);
+        expect((result.structuredContent!['estimate'] as Map)['estimated_credits'], mc / 1000);
+        expect(requests.where((r) => r.url.path == '/v1/operations'), isEmpty);
+        final text = (result.content.single as TextContent).text;
+        expect(text, contains('next: $next'));
+        if (suggested != null) {
+          expect(suggested, isA<int>());
+          expect(text, contains('{action: translate, max_credits: $suggested}'));
+          expect(text, contains('suggested_max_credits: $suggested;'));
+          final authorized = await call({'action': 'translate', 'max_credits': suggested});
+          expect(authorized.isError, isNot(true));
+          expect(authorized.structuredContent!['max_credits'], suggested);
+          final post = requests.singleWhere((r) => r.url.path == '/v1/operations');
+          expect(jsonDecode(post.body)['max_credits'], suggested);
+        } else {
+          expect(text, isNot(contains('next: authorize')));
+          expect(text, isNot(contains('max_credits:')));
+          if (next == 'ingests_disabled' || next == 'ceiling_below_estimate') {
+            expect(text, contains('Only the human can'));
+            expect(text, contains('EASYI18N_MCP_MAX_CREDITS'));
+          }
+        }
+      });
+    }
+
     test('a push past the plan key cap says so instead of sending the agent '
         'to authorize', () async {
       overCap = true;
       final result = await preview(const {'EASYI18N_TOKEN': 'eik_test'});
       final text = (result.content.single as TextContent).text;
       expect(text, contains('next: plan_limit'));
+      expect(result.structuredContent!.containsKey('suggested_max_credits'), isFalse);
+      expect(text, isNot(contains('max_credits:')));
       expect(text, isNot(contains('next: authorize')));
     });
 
@@ -833,6 +878,7 @@ void main() {
           contains('Project > Settings > Output'),
           contains('`easyi18n formats add arb`'),
         ));
+        expect(result.structuredContent!.containsKey('suggested_max_credits'), isFalse);
         final graded = result.structuredContent!['output_format'] as Map;
         expect(graded['state'], 'missing');
         expect(graded['remedy'], hasLength(2));

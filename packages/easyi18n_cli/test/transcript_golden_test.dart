@@ -443,11 +443,14 @@ void main() => runApp(const MaterialApp());
   // ----- extract -------------------------------------------------------------
 
   test('extract', () async {
+    // #2010: one new string, one 1:1 edit and one orphan, each in its own
+    // ctx bucket, so the transcript pins all three blocks and their order.
     fileAt('lib/app.dart').writeAsStringSync('''
 void build(c, name) {
   c.tr('Hello');
   c.tr('Goodbye');
   c.tr(name);
+  c.tr('Menu', ctx: 'title');
 }
 ''');
     fileAt('easyi18n.lock').writeAsStringSync(
@@ -457,6 +460,7 @@ void build(c, name) {
         'units': [
           {'source': 'Hello'},
           {'source': 'Retired copy'},
+          {'source': 'Gone', 'ctx': 'button'},
         ],
       }),
     );
@@ -474,11 +478,14 @@ void build(c, name) {
   for (final failOnOrphans in [false, true]) {
     final name = failOnOrphans ? 'extract_json_orphans' : 'extract_json';
     test(name, () async {
+      // #2010: one new string, one 1:1 edit and one orphan, each in its own
+      // ctx bucket, so the transcript pins all three blocks and their order.
       fileAt('lib/app.dart').writeAsStringSync('''
 void build(c, name) {
   c.tr('Hello');
   c.tr('Goodbye');
   c.tr(name);
+  c.tr('Menu', ctx: 'title');
 }
 ''');
       fileAt('easyi18n.lock').writeAsStringSync(
@@ -488,6 +495,7 @@ void build(c, name) {
           'units': [
             {'source': 'Hello'},
             {'source': 'Retired copy'},
+            {'source': 'Gone', 'ctx': 'button'},
           ],
         }),
       );

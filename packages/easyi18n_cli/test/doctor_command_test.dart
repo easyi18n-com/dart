@@ -36,6 +36,10 @@ void main() {
   tearDown(() => dir.deleteSync(recursive: true));
 
   String configPath() => '${dir.path}/easyi18n.yaml';
+  // FAIL is a row's status column. The rows also carry the temp path, which
+  // can spell FAIL anywhere else (#2132).
+  Iterable<String> failRows(String out) =>
+      out.split('\n').where((row) => row.startsWith('FAIL'));
   File fileAt(String relative) =>
       File('${dir.path}/$relative')..createSync(recursive: true);
 
@@ -287,7 +291,7 @@ $trCalls
       expect(o, contains('every tr() string is published'));
       // Ghost string is published but never called - informational only.
       expect(o, contains('info  scan - 2 published key(s) not referenced'));
-      expect(o, isNot(contains('FAIL')));
+      expect(failRows(o), isEmpty);
     });
   });
 
@@ -440,7 +444,7 @@ void main() => runApp(const MaterialApp());
       expect(o, contains('(Mode A: TMS)'));
       expect(o, contains('runtime wiring checks not applicable'));
       expect(o, contains('not applicable (Mode A pulls files'));
-      expect(o, isNot(contains('FAIL')));
+      expect(failRows(o), isEmpty);
       expect(o, isNot(contains("missing the 'easyi18n' dependency")));
       expect(o, isNot(contains('Easyi18nScope not mounted')));
     });
@@ -1135,6 +1139,19 @@ void main() => runApp(Easyi18nScope(
       expect(code, 1);
       expect(out.toString(), contains('easyi18n ^0.1.0 excludes the SDK '
           "Easyi18nScope.localesOf needs (^1.0.0); run 'easyi18n init'"));
+    });
+
+    test('a ^0.1.x inside a flow mapping fails the same way, since init now '
+        'raises it there (#2565)', () async {
+      writeHealthyFixture();
+      final pubspec = fileAt('pubspec.yaml').readAsStringSync();
+      final flow = pubspec.replaceFirst(
+          'dependencies:\n  flutter:\n    sdk: flutter\n  easyi18n: ^1.0.0\n',
+          'dependencies: {flutter: {sdk: flutter}, easyi18n: ^0.1.0}\n');
+      expect(flow, isNot(pubspec));
+      fileAt('pubspec.yaml').writeAsStringSync(flow);
+      expect(await runDoctor(), 1);
+      expect(out.toString(), contains('easyi18n ^0.1.0 excludes the SDK '));
     });
 
     test('a ^0.2.x constraint init would raise still passes: it resolves the '

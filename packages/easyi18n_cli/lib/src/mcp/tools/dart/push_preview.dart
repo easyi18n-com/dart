@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../../../adapters/stack_adapters.dart';
 import '../../../api_client.dart';
 import '../../../config.dart';
+import '../../../credits.dart';
 import '../../../extract/tr_extractor.dart';
 import '../../../push_runner.dart';
 import '../../../security.dart';
@@ -104,6 +105,13 @@ final pushPreviewTool = McpTool(
           Easyi18nConfig.load(File(configPath), logger: deps.logger),
           family: 'code-first');
       final blocked = format != null && format.readiness.blocksPull;
+      final next = overCap ? 'plan_limit' : blocked ? 'output_format'
+          : ceiling == 0 ? 'ingests_disabled'
+          : estimate == 0 ? 'push'
+          : estimate > ceiling * kMillicreditsPerCredit
+              ? 'ceiling_below_estimate' : 'authorize';
+      final suggested = next == 'authorize'
+          ? authorizedCredits(estimate, ceiling) : null;
       return CallToolResult(
         content: [
           Content.text(
@@ -111,13 +119,16 @@ final pushPreviewTool = McpTool(
                 '${preview.result?.unitsNeedingTranslation ?? 0} unit(s) need '
                 'translation, ~${creditsOf(estimate)} credit(s)\n'
                 'ceiling: $ceiling credit(s) per authorization\n'
-                'next: ${overCap ? 'plan_limit' : blocked ? 'output_format' : estimate == 0 ? 'push' : 'authorize'}'
+                '${previewAuthorizationText(suggested, next)}'
+                'next: $next'
                 '${overCap ? '\n${planLimitText('push')}' : blocked ? '\n${outputFormatText(format)}' : ''}',
           ),
         ],
         structuredContent: {
           ...preview.toJson(),
           'ceiling': {'env_max': ceiling},
+          'suggested_max_credits': ?suggested,
+          'next': next,
           'output_format': ?format?.toJson(),
         },
       );

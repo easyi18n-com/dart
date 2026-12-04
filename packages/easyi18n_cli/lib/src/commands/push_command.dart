@@ -201,8 +201,8 @@ class PushCommand extends Command<int> with JsonPresenter {
                   '(`sync` requires a non-empty `catalog:` in a supported '
                   'catalog format, or a `source:`). Gate on `easyi18n pull '
                   '--require-complete` '
-                  'instead — it reads the published version\'s per-language '
-                  'coverage — or remove --require-complete to deliberately '
+                  'instead (it reads the published version\'s per-language '
+                  'coverage), or remove --require-complete to deliberately '
                   'publish the current remote state.';
       throw CliException(
         '`push --publish --require-complete` found no extractable tr() '
@@ -303,7 +303,7 @@ class PushCommand extends Command<int> with JsonPresenter {
       );
       if (preview.skippedGated > 0) {
         _logger.warn(
-          '${preview.skippedGated} source(s) skipped — pending source verification. '
+          '${preview.skippedGated} source(s) skipped: pending source verification. '
           'Their translations wait until the source is verified '
           "in the app (this project's source verification gate is on).",
         );
@@ -313,7 +313,7 @@ class PushCommand extends Command<int> with JsonPresenter {
       // look clean while those strings stay untranslated.
       if (preview.skippedDisabled > 0) {
         _logger.warn(
-          '${preview.skippedDisabled} string(s) skipped — their key is '
+          '${preview.skippedDisabled} string(s) skipped: their key is '
           'switched off in the app, so they are excluded from published '
           'output and are not translated. Re-enable the key to translate it.',
         );
@@ -367,7 +367,10 @@ class PushCommand extends Command<int> with JsonPresenter {
           _logger.info('Everything is already translated.');
         }
         await adoption?.apply(client, projectId, _logger);
-        _runner.writeLock(lockFile, projectId, lock, extraction, prune);
+        // Only the dry run went out: the server still holds each edit's old
+        // text, so the lockfile keeps it too.
+        _runner.writeLock(lockFile, projectId, lock, extraction, prune,
+            sent: const []);
         partial = report(lockfileWritten: true);
         PublishOutcome? published;
         if (publish) {
@@ -436,7 +439,8 @@ class PushCommand extends Command<int> with JsonPresenter {
         maxCreditsMc: maxCreditsMc,
         onSent: (sent) => partial = report(pushed: sent),
       );
-      _runner.writeLock(lockFile, projectId, lock, extraction, prune);
+      _runner.writeLock(lockFile, projectId, lock, extraction, prune,
+          sent: units);
       partial = report(pushed: pushed, lockfileWritten: true);
 
       if (pushed.trackingTokens.isEmpty) {
@@ -523,8 +527,8 @@ class PushCommand extends Command<int> with JsonPresenter {
         'Mode mismatch: this checkout says Mode A (TMS) but the project is '
         "set to ${remote == null ? 'no mode' : 'Mode $remote'} in the "
         'dashboard. This push publishes with skip because the local config '
-        'wins here, but a publish from the app — or any API call that omits '
-        'incompleteMode — will bake source text into your files instead. Set '
+        'wins here, but a publish from the app (or any API call that omits '
+        'incompleteMode) will bake source text into your files instead. Set '
         'the project to Mode A in Settings.',
       );
     } else if (local != 'a' && remote == 'a') {
@@ -594,7 +598,7 @@ class PushCommand extends Command<int> with JsonPresenter {
       }
       if (named.length != namedTargets.length) {
         _logger.warn(
-          'Ignoring the base language — it is the source, never a fill '
+          'Ignoring the base language: it is the source, never a fill '
           'target.',
         );
       }
@@ -616,7 +620,7 @@ class PushCommand extends Command<int> with JsonPresenter {
     final manual = [for (final l in targets) if (l.isManual) l.code];
     if (manual.isNotEmpty) {
       _logger.warn(
-        'Skipping ${manual.join(', ')} — set to manual translation, so the '
+        'Skipping ${manual.join(', ')}: they are set to manual translation, so the '
         'fill leaves them to you.',
       );
     }
@@ -748,8 +752,8 @@ class PushCommand extends Command<int> with JsonPresenter {
     // it is the noun `rollback` already prints for the same two counters.
     _logger.info(
       'Published ${outcome.versionId} (${outcome.keyCount} key(s))'
-      '${refused == 0 ? '' : ' — $refused cell(s) refused by a gate, '
-          'see the warnings'}. '
+      '${refused == 0 ? '' : ', but $refused cell(s) were refused by a gate '
+          '(see the warnings)'}. '
       'Live via delivery within one poll interval.',
     );
     // A gate refused these cells — they shipped the incomplete-mode fallback
