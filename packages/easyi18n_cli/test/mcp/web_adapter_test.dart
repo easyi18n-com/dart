@@ -2112,6 +2112,24 @@ export const [i18nextMiddleware, getLocale] = createI18nextMiddleware({
           expect(finding(report, 'targets')['level'], 'ok');
         });
 
+        // A file saved in Latin-1 or UTF-16 says something else; read as
+        // UTF-8 with no allowance, it threw out of `doctor` instead (#3332).
+        test('a file that is not UTF-8 is a changed file', () async {
+          await start({
+            ...wired,
+            '.easyi18n/state.json': digested({'es.json': hola}),
+          }, config: config, environment: const {});
+          File(p.join(dir.path, 'public', 'i18n', 'es.json'))
+              .writeAsBytesSync(const [0xff, 0xfe, 0x7b]);
+
+          final report = (await harness.call('doctor')).structuredContent!;
+          expect(report['error'], isNull);
+          final targets = finding(report, 'targets');
+          expect(targets['level'], 'warn');
+          expect(targets['message'], startsWith('es.json: changed since '));
+          expect(failures(report), 0);
+        });
+
         for (final entry in {
           'zh-hant.json': 'zh-Hant.json',
           'zh-Hant.json': 'zh-hant.json',

@@ -288,6 +288,13 @@ void main() {
       'key_count': 3,
       'unchanged': false,
       'refused': {'icu': [], 'icu_total': 0, 'markup': [], 'markup_total': 0},
+      'publish_job_id': null,
+      'served': null,
+      'reason': null,
+      'locales_changed': null,
+      'segments_reused': null,
+      'bytes_new': null,
+      'sdk_limited_locales': null,
     });
     expect(json['pushed'], isNotNull);
     expect(json['lockfile_written'], isTrue);

@@ -145,6 +145,7 @@ class TranslateUnitResult {
   TranslateUnitResult({
     required this.outcome,
     this.key,
+    this.token,
     this.pending = const [],
     this.translated = const [],
     this.exhausted = const [],
@@ -153,8 +154,12 @@ class TranslateUnitResult {
     this.disabled = false,
   });
 
-  final String outcome; // created | matched | carriedOver
+  final String outcome; // created | matched | carriedOver | contended
   final String? key;
+
+  /// The server's identity for the unit's text. Two units with the same token
+  /// name one key, also across batches.
+  final String? token;
   final List<String> pending;
   final List<String> translated;
 
@@ -197,6 +202,8 @@ class TranslateResult {
     this.skippedDisabled = 0,
     this.batchSha256,
     this.targetLangs = const [],
+    this.keyLimit,
+    this.liveKeys,
   });
 
   /// The job id for a real push (null on a dry run or a no-op accept).
@@ -223,6 +230,15 @@ class TranslateResult {
   /// project's plan key cap (the real push enforces this with a 402). Lets the
   /// preview warn before an affordable-looking estimate that would still fail.
   final bool wouldExceedKeyCap;
+
+  /// Dry-run only: the plan's live-key limit per project. Null when the plan
+  /// has no limit or the server predates the field.
+  final int? keyLimit;
+
+  /// Dry-run only: the project's live keys. Null when the server did not
+  /// count them (the count failed, or the plan has no limit and keeps no
+  /// counter) or predates the field.
+  final int? liveKeys;
   final List<TranslateUnitResult> units;
 
   /// Count of keys the source-verify hard gate skipped (source not approved).
@@ -255,11 +271,47 @@ class PublishOutcome {
     this.markupRejected = const [],
     int? markupRejectedTotal,
     this.unchanged = false,
+    this.publishJobId,
+    this.served,
+    this.reason,
+    this.localesChanged,
+    this.segmentsReused,
+    this.bytesNew,
+    this.sdkLimitedLocales,
   })  : icuRejectedTotal = icuRejectedTotal ?? icuRejected.length,
         markupRejectedTotal = markupRejectedTotal ?? markupRejected.length;
 
   final String versionId;
   final int keyCount;
+
+  /// The rest is present only when the publish ran as a job. [served] false:
+  /// the version exists, and [reason] says what was served at its commit.
+  final String? publishJobId, reason;
+  final bool? served;
+  final List<String>? localesChanged;
+  final int? segmentsReused, bytesNew;
+
+  /// The bundles over 32 MiB; [minSdk] is null over 128 MiB, where no SDK
+  /// loads it.
+  final List<({String locale, int bytes, String? minSdk})>? sdkLimitedLocales;
+
+  /// The job's fields of a `--json` record and of the MCP `publish` result:
+  /// absent is not empty.
+  /// [publishJobId] is set only after a 202.
+  Map<String, Object?> get jobJson => {
+        'publish_job_id': publishJobId,
+        'served': served,
+        'reason': reason,
+        'locales_changed': localesChanged,
+        'segments_reused': segmentsReused,
+        'bytes_new': bytesNew,
+        'sdk_limited_locales': sdkLimitedLocales == null
+            ? null
+            : [
+                for (final l in sdkLimitedLocales!)
+                  {'locale': l.locale, 'bytes': l.bytes, 'min_sdk': l.minSdk},
+              ],
+      };
 
   /// `skipIfIdentical` matched the current version's snapshot digest: nothing
   /// was minted and [versionId] is the CURRENT version (200, not 201).
@@ -289,6 +341,61 @@ class PublishOutcome {
   /// length IS the total.
   final int icuRejectedTotal;
   final int markupRejectedTotal;
+}
+
+/// A job's `progress` at one read. Shown, never trusted to move forward: a
+/// job that resumes its last checkpoint reads fewer keys again, and only
+/// `status` says it ended.
+class PublishProgress {
+  const PublishProgress({this.phase = 'queued', this.keysRead = 0,
+      this.keysTotal, this.segmentsReused = 0, this.localesDone = 0,
+      this.localesTotal});
+
+  final String phase;
+  final int keysRead, segmentsReused, localesDone;
+  final int? keysTotal, localesTotal;
+
+  Map<String, Object?> toJson() => {'phase': phase, 'keys_read': keysRead,
+      'keys_total': keysTotal, 'segments_reused': segmentsReused,
+      'locales_done': localesDone, 'locales_total': localesTotal};
+
+  /// Never the server's own phase string, which reaches text unsanitized.
+  @override
+  String toString() => switch (phase) {
+        'queued' => 'waiting for its turn',
+        'keys' => 'reading keys, $keysRead'
+            '${keysTotal == null ? '' : ' of $keysTotal'}',
+        'bundles' => 'rendering languages, $localesDone'
+            '${localesTotal == null ? '' : ' of $localesTotal'}',
+        'commit' => 'writing the version',
+        _ => 'working',
+      };
+}
+
+/// A publish as a job (`publish-versioning.md` §12.7): the 202 that named
+/// it, its query, or a 201 or 200 that ended at once.
+class PublishJob {
+  PublishJob({required this.id, required this.status,
+      this.progress = const PublishProgress(),
+      this.retryAfter = const Duration(seconds: 5), this.outcome, this.error});
+
+  PublishJob.ended(PublishOutcome this.outcome)
+      : id = '', status = outcome.unchanged ? 'unchanged' : 'published',
+        progress = const PublishProgress(),
+        retryAfter = Duration.zero, error = null;
+
+  final String id, status;
+  final PublishProgress progress;
+  final Duration retryAfter;
+
+  /// `published` or `unchanged`: the body the POST would have answered.
+  final PublishOutcome? outcome;
+
+  /// `refused` (409) or `failed` (500): the error the POST would have thrown.
+  final ApiException? error;
+
+  /// A 202 that raced the job's end names its status with neither.
+  bool get ended => outcome != null || error != null;
 }
 
 /// Wire mirror of the `/v1/.../sync` response (`ci-sync.md` §2).
@@ -979,6 +1086,8 @@ class TranslationsApiClient {
         // explicitly.
         accepted: _flag(body, 'accepted') ?? true,
         wouldExceedKeyCap: _flag(body, 'wouldExceedKeyCap') ?? false,
+        keyLimit: _num(body, 'keyLimit')?.toInt(),
+        liveKeys: _num(body, 'liveKeys')?.toInt(),
         skippedGated: _num(body, 'skippedGated')?.toInt() ?? 0,
         skippedDisabled: _num(body, 'skippedDisabled')?.toInt() ?? 0,
         batchSha256: _str(body, 'batchSha256'),
@@ -989,6 +1098,7 @@ class TranslationsApiClient {
               TranslateUnitResult(
                 outcome: _str(raw, 'outcome') ?? 'matched',
                 key: _str(raw, 'key'),
+                token: _str(raw, 'token'),
                 // `pending` and `translated` are lenient: their only consumers
                 // ask `isNotEmpty`/`length`, which a lazy cast never forced, so
                 // a mixed list completes the push today (#972).
@@ -1026,7 +1136,12 @@ class TranslationsApiClient {
   /// these same filters, and refuses with 409 `fill_incomplete` before
   /// writing. A client-side poll measures the local ingest instead, which is
   /// a different question.
-  Future<PublishOutcome> publish({
+  ///
+  /// A 202 is a job still running: [PublishRunner.follow] reads it. The
+  /// `Idempotency-Key` is one per call, the same on a `contended` replay. A
+  /// POST whose answer is lost is not sent again: the writer most projects
+  /// publish with ignores the key, so a repeat could mint a second version.
+  Future<PublishJob> publish({
     required String projectId,
     String? label,
     bool approvedOnly = false,
@@ -1038,7 +1153,14 @@ class TranslationsApiClient {
   }) => _post(
     'projects/$projectId/publish',
     action: 'Publish',
-    parser: _parsePublish,
+    parser: (decoded) => PublishJob.ended(_parsePublish(decoded)),
+    accepted: _parsePublishJob,
+    headers: {'idempotency-key': [
+      for (var i = 0; i < 16; i++)
+        _keys.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join()},
+    lostNote: 'The publish may have started anyway; it was not sent again. '
+        '`easyi18n status` shows the version the server serves.',
     successBodyHint: _versionBodyHint('Publish'),
     okStatuses: skipIfIdentical ? const {200, 201} : const {201},
     body: {
@@ -1055,6 +1177,28 @@ class TranslationsApiClient {
       'operationId': ?operationId,
     },
   );
+
+  static final _keys = Random.secure();
+
+  /// `GET /v1/projects/{id}/publish-jobs/{jobId}` - the job a 202 named, at
+  /// the path its `Location` names.
+  Future<PublishJob> publishJob(String projectId, String jobId) async {
+    if (!isVersionSegment(jobId)) {
+      throw CliException('Invalid publish job "$jobId".',
+          code: 'invalid_argument');
+    }
+    final response = await _get(
+        Uri.parse('$baseUrl/v1/projects/$projectId/publish-jobs/$jobId'));
+    if (response.statusCode != 200) {
+      throw _apiError(response, action: 'Reading the publish job');
+    }
+    final job = _parsePublishJob(response);
+    if (!job.ended && !const {'queued', 'running'}.contains(job.status)) {
+      throw CliException('Unexpected response from $baseUrl: publish job '
+          '$jobId is "${job.status}" with no version and no error.');
+    }
+    return job;
+  }
 
   /// `POST /v1/projects/{id}/versions/{vid}/restore` - roll back by restoring
   /// [versionId] (or the literal `previous`) as a new version.
@@ -1214,7 +1358,8 @@ class TranslationsApiClient {
       'version may already exist. Check the project history before '
       'running $action again.';
 
-  PublishOutcome _parsePublish(Map<String, Object?> decoded) => PublishOutcome(
+  PublishOutcome _parsePublish(Map<Object?, Object?> decoded,
+          [String? jobId]) => PublishOutcome(
     versionId: _str(decoded, 'versionId') ?? '',
     keyCount: _num(decoded, 'keyCount')?.toInt() ?? 0,
     restoredFrom: _str(decoded, 'restoredFrom'),
@@ -1223,7 +1368,49 @@ class TranslationsApiClient {
     icuRejectedTotal: _num(decoded, 'icuRejectedTotal')?.toInt(),
     markupRejected: _strListLenient(decoded, 'markupRejected'),
     markupRejectedTotal: _num(decoded, 'markupRejectedTotal')?.toInt(),
+    publishJobId: jobId,
+    served: _flag(decoded, 'served'),
+    reason: _str(decoded, 'reason'),
+    localesChanged: _list(decoded, 'localesChanged') == null
+        ? null
+        : _strListLenient(decoded, 'localesChanged'),
+    segmentsReused: _num(decoded, 'segmentsReused')?.toInt(),
+    bytesNew: _num(decoded, 'bytesNew')?.toInt(),
+    sdkLimitedLocales: _list(decoded, 'sdkLimitedLocales') == null ? null : [
+      for (final l in _list(decoded, 'sdkLimitedLocales')!)
+        if (l is Map && l['locale'] is String)
+          (locale: l['locale'] as String,
+              bytes: l['bytes'] is num ? (l['bytes'] as num).toInt() : 0,
+              minSdk: l['minSdk'] is String ? l['minSdk'] as String : null),
+    ],
   );
+
+  /// A 202 or a job query. A stored refusal or failure becomes the error its
+  /// POST would have thrown, so every caller reads it as it reads that POST.
+  PublishJob _parsePublishJob(http.Response response) {
+    final body = _envelope(response);
+    final id = _str(body, 'publishJobId') ?? '';
+    final status = _str(body, 'status') ?? '';
+    final progress = _obj(body, 'progress') ?? const {};
+    final result = _obj(body, 'result');
+    final error = _obj(body, 'error');
+    int? count(String field) => _num(progress, field)?.toInt();
+    return PublishJob(
+      id: id,
+      status: status,
+      progress: PublishProgress(phase: _str(progress, 'phase') ?? 'queued',
+          keysRead: count('keysRead') ?? 0, keysTotal: count('keysTotal'),
+          segmentsReused: count('segmentsReused') ?? 0,
+          localesDone: count('localesDone') ?? 0,
+          localesTotal: count('localesTotal')),
+      retryAfter: Duration(seconds:
+          (int.tryParse(response.headers['retry-after'] ?? '') ?? 5).clamp(1, 60)),
+      outcome: result == null ? null : _parsePublish(result, id),
+      error: error == null ? null : _apiError(
+          http.Response(jsonEncode(error), status == 'refused' ? 409 : 500),
+          action: 'Publish'),
+    );
+  }
 
   Future<T> _post<T>(
     String path, {
@@ -1232,24 +1419,37 @@ class TranslationsApiClient {
     required String successBodyHint,
     Map<String, Object?>? body,
     Set<int> okStatuses = const {201},
+    Map<String, String> headers = const {},
+    T Function(http.Response)? accepted,
+    String? lostNote,
   }) async {
     // All writes use the same no-replay policy unless nothing landed is
     // proven. Explicit add is safe to repeat; publish/restore may mint again.
-    final response = await _send(
-      () => http.Request('POST', Uri.parse('$baseUrl/v1/$path'))
-        ..headers.addAll({
-          'authorization': 'Bearer $token',
-          'content-type': 'application/json',
-        })
-        ..body = jsonEncode(body ?? const {}),
-      shouldRetry: _postProvedNothingLanded,
-      retryTransport: false,
-    );
-    if (!okStatuses.contains(response.statusCode)) {
+    final http.Response response;
+    try {
+      response = await _send(
+        () => http.Request('POST', Uri.parse('$baseUrl/v1/$path'))
+          ..headers.addAll({
+            'authorization': 'Bearer $token',
+            'content-type': 'application/json',
+            ...headers,
+          })
+          ..body = jsonEncode(body ?? const {}),
+        shouldRetry: _postProvedNothingLanded,
+        retryTransport: false,
+      );
+    } on TransientCliException catch (e) {
+      throw lostNote == null
+          ? e
+          : TransientCliException('${e.message}\n$lostNote',
+              exitCode: e.exitCode);
+    }
+    final isAccepted = accepted != null && response.statusCode == 202;
+    if (!isAccepted && !okStatuses.contains(response.statusCode)) {
       throw _apiError(response, action: action);
     }
     try {
-      return parser(_envelope(response));
+      return isAccepted ? accepted(response) : parser(_envelope(response));
     } on CliException catch (e) {
       throw _afterTheServerActed(e, successBodyHint);
     }
@@ -1591,6 +1791,8 @@ class TranslationsApiClient {
       404 when action == 'Resolve' =>
         '\nCheck the workspace/project in easyi18n.yaml - is the handle '
             'claimed and the slug correct?',
+      404 when action == 'Reading the publish job' =>
+        '\nThe id names no publish job of this project.',
       // The version_not_found message already says exactly what's missing
       // (e.g. rollback with nothing older) - don't muddy it.
       404 when code != 'version_not_found' =>

@@ -76,6 +76,44 @@ void main() {
     expect(out.toString(), isNot(contains('Hola!')));
     expect(File('${dir.path}/lib/l10n/app_es.arb').readAsStringSync(), '{"hi":"Hola!"}');
   });
+  // A file the pull keeps already says what the version serves: the list an
+  // agent reads still names it (#3280).
+  test('pull JSON names a file the pull kept as it is', () async {
+    String arb(String stamp) => '{"@@last_modified":"$stamp","hi":"Hola"}';
+    final file = File('${dir.path}/lib/l10n/app_es.arb');
+    expect(await runner({
+      'version': '2026.09.08.7',
+      'files': {'arb/app_es.arb': arb('2026-09-08T10:00:00Z')},
+    }).run(['--config', config, 'pull']), 0);
+    out.clear();
+    expect(await runner({
+      'version': '2026.09.08.7',
+      'files': {'arb/app_es.arb': arb('2026-09-08T10:00:05Z')},
+    }).run(['--config', config, '--json', 'pull']), 0);
+    expect(payload()['files_written'], [file.path]);
+    expect(file.readAsStringSync(), arb('2026-09-08T10:00:00Z'));
+  });
+  // A kept file is on disk as much as a written one: a write that fails
+  // after it names it beside the error (#1835, #3280).
+  test('a pull that fails after keeping a file names the kept file', () async {
+    String arb(String stamp, String hi) =>
+        '{"@@last_modified":"$stamp","hi":"$hi"}';
+    expect(await runner({
+      'version': '2026.09.08.7',
+      'files': {'arb/app_es.arb': arb('t1', 'Hola'), 'arb/app_fr.arb': arb('t1', 'Salut')},
+    }).run(['--config', config, 'pull']), 0);
+    Directory('${dir.path}/lib/l10n/app_fr.arb.tmp').createSync();
+    out.clear();
+    expect(await runner({
+      'version': '2026.09.09.1',
+      'files': {'arb/app_es.arb': arb('t2', 'Hola'), 'arb/app_fr.arb': arb('t2', 'Bonjour')},
+    }).run(['--config', config, '--json', 'pull']), 1);
+    final json = payload();
+    expect(json['error']['code'], 'file_system');
+    expect(json['files_written'], ['${dir.path}/lib/l10n/app_es.arb']);
+    expect(File('${dir.path}/lib/l10n/app_es.arb').readAsStringSync(),
+        arb('t1', 'Hola'));
+  });
   // Nothing reached the server, but stdout is the wire: a disk failure is a
   // record, not an empty stdout and an unhandled exception.
   test('a pull that fails on disk emits the error record', () async {

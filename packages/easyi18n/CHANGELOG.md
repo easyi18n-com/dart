@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.0
+
+- A language whose bundle passes 32 MiB now reaches the app. The SDK asks
+  for the manifest with `schema=2`, which lists that bundle with its parts
+  of 8 MiB, downloads it part by part up to 128 MiB, and checks each part's
+  `sha256` and then the bundle's hash before it replaces the stored one.
+  A bundle of 32 MiB or less still comes whole, from the same URL as
+  before. An origin that ignores `schema=2` answers the manifest it always
+  did, and the SDK reads it as before. Version 1.0.2 does not see such a
+  language: the manifest it asks for leaves it out, and the app keeps the
+  translation it had. (#3361)
+- A language that fails to download keeps its previous translation, and
+  the other languages still update. A refresh used to stop at the first
+  failure and save none of them. A 429 from the origin ends the refresh;
+  the languages after it update on the next one. `DeliveryException.status`
+  carries the HTTP status that failed a fetch. (#3361)
+- `tr()` of a plural whose `=N` selector holds a very long number computes
+  its token in linear time: 256,000 digits took about 4 s. The token does
+  not change. (#3167)
+
 ## 1.0.2
 
 - `tr()` keeps the spaces at the start and end of its source once the

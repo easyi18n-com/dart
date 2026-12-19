@@ -5,6 +5,7 @@ import 'package:dart_mcp/server.dart';
 import '../../../api_client.dart';
 import '../../../config.dart';
 import '../../../exceptions.dart';
+import '../../../publish_runner.dart';
 import '../../../security.dart';
 import '../../../session.dart';
 import '../../deps.dart';
@@ -75,7 +76,9 @@ final publishTool = McpTool(
         "needed, as it does for the human's easyi18n login, publish without "
         'one. The server refuses an incomplete snapshot unless the human '
         'lowers require_complete. Not undoable by itself; rollback goes '
-        'through authorize again.',
+        'through authorize again. A large publish runs as a server job: past '
+        '45 s this returns state publishing with a publish_job_id; call '
+        'publish {publish_job_id} to keep waiting.',
     annotations: ToolAnnotations(idempotentHint: false, openWorldHint: true),
     meta: Meta.fromMap({'anthropic/requiresUserInteraction': true}),
     inputSchema: toolSchema(
@@ -83,6 +86,10 @@ final publishTool = McpTool(
         'operation_id': Schema.string(
           description: 'The approved publish operation. Required unless '
               'authorize answered that none is needed.',
+        ),
+        'publish_job_id': Schema.string(
+          description: 'Resume waiting on the publish job an earlier call '
+              'returned. Sends nothing new to publish.',
         ),
         ...publishInputs,
         'skip_if_identical': Schema.bool(
@@ -97,12 +104,19 @@ final publishTool = McpTool(
       null || '' => null,
       final id => id,
     };
+    final jobId = switch (stringArg(request, 'publish_job_id')?.trim()) {
+      null || '' => null,
+      final id => id,
+    };
+    final started = deps.clock();
     final configPath = deps.configPathFor(stringArg(request, 'project_dir'));
     final config = Easyi18nConfig.load(File(configPath), logger: deps.logger);
     refuseUntrustedTarget(config.baseUrl, environment: deps.environment);
     // The login publishes as its human (decision 1 of #2579); a key needs
-    // the operation (D17).
-    if (operationId == null && !deps.usesLogin(config.baseUrl)) {
+    // the operation (D17). A job id reads a publish already sent.
+    if (jobId == null &&
+        operationId == null &&
+        !deps.usesLogin(config.baseUrl)) {
       return _unapproved();
     }
     final filters = publishFilters(request, config);
@@ -112,23 +126,100 @@ final publishTool = McpTool(
       logger: deps.logger,
       apiClientFactory: deps.apiClientFactory,
       body: (client, projectId) async {
-        final PublishOutcome outcome;
+        PublishJob job;
         try {
-          outcome = await client.publish(
-            projectId: projectId,
-            operationId: operationId,
-            approvedOnly: filters.approvedOnly,
-            requireComplete: filters.requireComplete,
-            incompleteMode: filters.incompleteMode,
-            skipIfIdentical: boolArg(request, 'skip_if_identical') ?? true,
-          );
+          job = jobId != null
+              ? PublishJob(id: jobId, status: '', retryAfter: Duration.zero)
+              : await client.publish(
+                  projectId: projectId,
+                  operationId: operationId,
+                  approvedOnly: filters.approvedOnly,
+                  requireComplete: filters.requireComplete,
+                  incompleteMode: filters.incompleteMode,
+                  skipIfIdentical:
+                      boolArg(request, 'skip_if_identical') ?? true,
+                );
+          job = await PublishRunner.follow(client, projectId, job,
+              until: started.add(_waitPerCall), now: deps.clock,
+              wait: deps.sleep, stop: () => !deps.connected());
         } on ApiException catch (error) {
+          // `follow` rereads a 5xx, so only the POST's reaches here.
+          if (error.code == null && error.statusCode >= 500) {
+            return _outcomeUnknown(error);
+          }
           return _refused(client, error, operationId, filters);
+        } on TransientCliException catch (error) {
+          return _outcomeUnknown(error);
         }
-        return _published(outcome, filters);
+        return switch (job) {
+          PublishJob(:final outcome?) =>
+            _published(outcome, jobId == null ? filters : null),
+          PublishJob(error: ApiException(code: 'internal') && final error) =>
+            _failed(job, error),
+          PublishJob(:final error?) =>
+            _refused(client, error, operationId, filters),
+          _ => _publishing(job),
+        };
       },
     );
   },
+);
+
+/// Under the 60 s Cursor gives a tool call, with room for the last read.
+const _waitPerCall = Duration(seconds: 45);
+
+/// A POST whose answer was lost, or came from a gateway and not the door: the
+/// publish may have run, and a retryable error invites a second one.
+CallToolResult _outcomeUnknown(CliException error) => toolError(
+  [
+    error.message,
+    if (error is ApiException)
+      'The publish may have gone through on the server.',
+    'Call status before publishing again: a large publish can take minutes '
+        'to show, and publishing again may mint a second version.',
+  ].join('\n'),
+  code: error.code ?? 'cli_error',
+  statusCode: error is ApiException ? error.statusCode : null,
+  extra: error.details,
+);
+
+/// The job outlived this call. Not an error: the agent calls again with the
+/// id, as it does with authorize {operation_id}.
+CallToolResult _publishing(PublishJob job) {
+  if (job.status.isEmpty) {
+    return toolError(
+      'publish could not read job ${job.id} in time. Call publish '
+      '{publish_job_id: ${job.id}} again; the job goes on on the server.',
+      code: 'publish_read_timeout',
+      retryable: true,
+      extra: {'publish_job_id': job.id},
+    );
+  }
+  return CallToolResult(
+    content: [
+      Content.text(
+        text: 'publish: the server is still publishing (job ${job.id}, '
+            '${job.progress}). Call publish {publish_job_id: ${job.id}} to '
+            'keep waiting; do not publish again.',
+      ),
+    ],
+    structuredContent: {
+      'state': 'publishing',
+      'publish_job_id': job.id,
+      'status': job.status,
+      'progress': job.progress.toJson(),
+      'next': 'publish',
+    },
+  );
+}
+
+CallToolResult _failed(PublishJob job, ApiException error) => toolError(
+  'Publish job ${job.id} failed on the server and minted no version: '
+  '${error.message}\nPublish again; if the server answers that the '
+  'operation is used, authorize {action: publish} again.',
+  code: 'publish_failed',
+  statusCode: error.statusCode,
+  extra: {'publish_job_id': job.id},
 );
 
 /// A publish with no operation, refused here for a key or by the door for a
@@ -222,19 +313,31 @@ String _incomplete(Map<String, Object?> details, PublishFilters filters) {
   ].join(' ');
 }
 
-CallToolResult _published(PublishOutcome outcome, PublishFilters filters) {
+/// [filters] is null on a resumed job: this call did not send them.
+CallToolResult _published(PublishOutcome outcome, PublishFilters? filters) {
   final refused = outcome.icuRejectedTotal + outcome.markupRejectedTotal;
+  final gates = refused == 0
+      ? ''
+      : ', $refused cell(s) refused by the ICU or markup gates (see refused)';
+  final limited = outcome.sdkLimitedLocales?.isNotEmpty ?? false;
   return CallToolResult(
     content: [
       Content.text(
-        text: outcome.unchanged
-            ? 'publish: nothing changed; ${outcome.versionId} is still the '
+        text: [
+          if (outcome.unchanged)
+            'publish: nothing changed; ${outcome.versionId} is still the '
                 'served version.'
-            : 'publish: ${outcome.versionId} is live '
-                '(${outcome.keyCount} key(s))'
-                '${refused == 0 ? '' : ', $refused cell(s) refused by the '
-                    'ICU or markup gates (see refused)'}. Run pull to write '
-                'the files.',
+          else if (outcome.served == false)
+            'publish: ${outcome.versionId} was published but is not served '
+                '(see reason)$gates. Run pull to write the served version.'
+          else
+            'publish: ${outcome.versionId} is live '
+                '(${outcome.keyCount} key(s))$gates. Run pull to write the '
+                'files.',
+          if (limited)
+            'Some languages are over 32 MiB and an older SDK does not load '
+                'them (see sdk_limited_locales).',
+        ].join(' '),
       ),
     ],
     structuredContent: {
@@ -250,8 +353,9 @@ CallToolResult _published(PublishOutcome outcome, PublishFilters filters) {
       // Only under the server-side gate is this a measurement: with
       // require_complete off nobody counted, and a 0 here would be a claim
       // this call never checked.
-      'pending_at_publish': filters.requireComplete ? 0 : null,
-      'incomplete_mode': filters.incompleteMode,
+      'pending_at_publish': (filters?.requireComplete ?? false) ? 0 : null,
+      'incomplete_mode': filters?.incompleteMode,
+      ...outcome.jobJson,
       'next': 'pull',
     },
   );

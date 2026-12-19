@@ -1,6 +1,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dart_mcp/client.dart';
@@ -425,10 +426,11 @@ void main() {
 
     Future<McpHarness> server({
       Map<String, String> environment = const {'EASYI18N_TOKEN': 'eik_test'},
+      Future<http.Response> Function(http.Request)? answer,
     }) async {
       final fixture = project(
         environment: environment,
-        httpClient: MockClient(backend),
+        httpClient: MockClient(answer ?? backend),
         clock: () => now,
         // A timer, not a microtask, so a wait that never ends fails the test
         // instead of hanging the suite.
@@ -476,23 +478,54 @@ void main() {
       expect(result.structuredContent!['next'], 'ask_human');
     });
 
-    test('a slow initial read returns a retryable error within T', () async {
-      final fixture = project(
-        environment: const {
-          'EASYI18N_TOKEN': 'eik_test',
-          'EASYI18N_MCP_APPROVAL_WAIT_SECONDS': '1',
-        },
-        httpClient: MockClient((request) async {
-          await Future<void>.delayed(const Duration(seconds: 2));
-          return backend(request);
-        }),
-      );
-      addTearDown(() => fixture.dir.deleteSync(recursive: true));
-      final harness = await McpHarness.start(fixture.deps);
-      addTearDown(harness.shutdown);
-      final watch = Stopwatch()..start();
+    // #2465: T bounds the polls, not the read. Every read makes one GET with
+    // the call's 45 s, so one that starts 100 ms before T answers what its
+    // GET says, as a read that starts after T does.
+    test('a read that starts within one GET of T answers ask_human', () async {
+      final harness = await server(answer: (request) async {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        now = now.add(const Duration(milliseconds: 300));
+        return backend(request);
+      });
+      deps.approvalSeen['op_1'] = start;
+      now = start.add(
+          const Duration(minutes: 10) - const Duration(milliseconds: 100));
       final result = await read(harness);
-      expect(watch.elapsedMilliseconds, lessThan(1500));
+      expect(result.isError, isNot(true), reason: '${result.structuredContent}');
+      expect(result.structuredContent!['state'], 'pending_approval');
+      expect(result.structuredContent!['next'], 'ask_human');
+      expect(reads(), 1);
+      expect(slept, isEmpty);
+    });
+
+    // A GET that never answers. The zone runs the read's timers of 45 s or
+    // more out at once, so the suite does not wait for them, and keeps what
+    // each was armed with: the call's 45 s, however close T is.
+    test('a GET longer than the call returns a retryable error', () async {
+      final timers = <Duration>[];
+      final result = await runZoned(
+        () async {
+          final harness =
+              await server(answer: (_) => Completer<http.Response>().future);
+          deps.approvalSeen['op_1'] = start;
+          now = start.add(
+              const Duration(minutes: 10) - const Duration(milliseconds: 100));
+          return read(harness);
+        },
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) {
+            if (duration > Duration.zero) timers.add(duration);
+            return parent.createTimer(
+                zone,
+                duration >= const Duration(seconds: 45)
+                    ? Duration.zero
+                    : duration,
+                callback);
+          },
+        ),
+      ).timeout(const Duration(seconds: 5),
+          onTimeout: () => fail('the read never came back'));
+      expect(timers, [const Duration(seconds: 45)]);
       expect(errorOf(result)['code'], 'approval_read_timeout');
       expect(errorOf(result)['retryable'], isTrue);
       expect(result.structuredContent!.containsKey('state'), isFalse);

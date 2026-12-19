@@ -5,14 +5,16 @@
 //   dart run tool/sync_contract.dart          # copy core → vendored
 //   dart run tool/sync_contract.dart --check   # CI: fail if they drifted
 //
-// Only the FOUR algorithmic files + the golden vectors are synced. The flat
-// models (`bundle.dart`, `manifest.dart`, `translation_value.dart`) are
-// hand-maintained on purpose (no freezed for consumers) and gated by the
+// Only the algorithmic files + the golden vectors in `syncedFiles` are synced.
+// The flat models (`bundle.dart`, `manifest.dart`, `translation_value.dart`)
+// are hand-maintained on purpose (no freezed for consumers) and gated by the
 // vectors test, not by this tool.
 import 'dart:io';
 
 /// (source relative to core root) → (dest relative to this package root).
-const _files = <String, String>{
+/// `test/sync_contract_test.dart` pins every pair (#3006): dropping an entry
+/// here would stop `--check` gating that copy, so it turns that test red.
+const syncedFiles = <String, String>{
   'lib/src/i18n/text_hash.dart': 'lib/src/contract/i18n/text_hash.dart',
   // What `text_hash.dart` normalizes with (#2972), and the unorm_dart 0.3.2
   // table it reads, so no unorm_dart release moves a token (#2996).
@@ -33,7 +35,7 @@ void main(List<String> args) {
   final check = args.contains('--check');
   final drifted = <String>[];
 
-  for (final entry in _files.entries) {
+  for (final entry in syncedFiles.entries) {
     final src = File('$_coreRoot/${entry.key}');
     final dst = File(entry.value);
     if (!src.existsSync()) {

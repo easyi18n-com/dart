@@ -401,17 +401,24 @@ class PullRunner {
         _logger.detail(e.stripped);
         continue;
       }
-      file.parent.createSync(recursive: true);
-      // Write to a sibling temp file then atomically rename, so a mid-write
-      // failure can't leave a half-written (un-`gen-l10n`-able) .arb in place.
-      final tmp = File('${e.target}.tmp');
-      tmp.writeAsStringSync(merged.content);
-      tmp.renameSync(e.target);
-      done.add(e.target);
       // A String Catalog is merged with the local file, never replaced.
-      if (config.format != 'xcstrings') {
-        digests[e.stripped] = contentDigest(merged.content);
+      final digest = config.format == 'xcstrings'
+          ? null
+          : contentDigest(merged.content);
+      // A file that already says what this pull serves is kept as it is: an
+      // ARB render stamps `@@last_modified` anew, and a reformatted file
+      // would go back to the server's layout for nothing (#3280).
+      if (digest == null || !_says(file, digest)) {
+        file.parent.createSync(recursive: true);
+        // Write to a sibling temp file then atomically rename, so a mid-write
+        // failure can't leave a half-written (un-`gen-l10n`-able) .arb in
+        // place.
+        final tmp = File('${e.target}.tmp');
+        tmp.writeAsStringSync(merged.content);
+        tmp.renameSync(e.target);
       }
+      done.add(e.target);
+      if (digest != null) digests[e.stripped] = digest;
       applied();
       _logger.detail(e.stripped);
     }
@@ -605,6 +612,18 @@ class PullRunner {
   static String? _resolved(String? rel, String configPath) {
     if (rel == null || rel.isEmpty) return null;
     return p.normalize(p.join(p.dirname(configPath), rel));
+  }
+
+  /// Whether [file] already says what [digest] was taken of. A file that is
+  /// gone or cannot be read does not, and is written as before.
+  static bool _says(File file, String digest) {
+    try {
+      return contentDigest(
+              utf8.decode(file.readAsBytesSync(), allowMalformed: true)) ==
+          digest;
+    } on FileSystemException {
+      return false;
+    }
   }
 
   /// What actually gets written for one served file.

@@ -2,7 +2,7 @@ name: easyi18n_cli
 description: >-
   Command-line tool for easyi18n. Pulls translated localization files (Mode A,
   native .arb) and pushes your tr() source strings for translation.
-version: 1.4.0
+version: 1.5.0
 repository: https://github.com/easyi18n-com/dart
 issue_tracker: https://github.com/easyi18n-com/dart/issues
 topics:
@@ -19,12 +19,15 @@ executables:
   easyi18n:
 
 dependencies:
-  # Floor stays at 13.0.0 on purpose: analyzer >=13.1.0 requires meta ^1.18.3,
-  # while the Flutter SDK pins meta 1.18.0 — a higher floor makes this package
-  # unresolvable as a dev_dependency of any Flutter app. The `analyzer floor`
-  # CI job runs the suite against 13.0.0 so a future bump can't silently
-  # reintroduce it.
-  analyzer: ">=13.0.0 <14.0.0"
+  # Floor stays at 13.0.0 on purpose: analyzer >=13.1.0 requires meta ^1.18.3
+  # and Dart ^3.11, while Flutter 3.44 pins meta 1.18.0 and this package
+  # allows Dart ^3.9 — a higher floor makes it unresolvable as a
+  # dev_dependency of an app on that Flutter. The ceiling admits 14 because
+  # freezed >=4.0.2, build_runner >=2.16.2 and source_gen >=4.3 require it: a
+  # Flutter app on any of them could not add this package (#3190). analyzer
+  # breaks its API between majors, so the `cli` CI job runs analyze and the
+  # suite twice: on the newest analyzer the range resolves, and on the floor.
+  analyzer: ">=13.0.0 <15.0.0"
   args: ^2.6.0
   crypto: ^3.0.6
   # Pinned to 0.5.x on purpose, not a caret: 0.6.0 changes the channel type

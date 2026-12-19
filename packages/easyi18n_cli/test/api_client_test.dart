@@ -495,6 +495,52 @@ void main() {
     expect(result.units.single.disabled, isFalse);
   });
 
+  // #3093: what a split push needs to judge the cap across its batches.
+  test('reads the key limit, the live keys and each unit token', () async {
+    Future<TranslateResult> dryRun(Map<String, Object?> body) =>
+        clientReturning((req) => http.Response(
+              jsonEncode({
+                'dryRun': true,
+                'estimatedCredits': 0,
+                'balance': 100,
+                'accepted': true,
+                'wouldExceedKeyCap': false,
+                ...body,
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            )).translate(
+            projectId: 'p', units: [TranslateUnit(source: 'Hi')], dryRun: true);
+
+    final capped = await dryRun({
+      'keyLimit': 2000,
+      'liveKeys': 1600,
+      'units': [
+        {'token': 'tok_1', 'outcome': 'created', 'pending': ['fr']},
+      ],
+    });
+    expect(capped.keyLimit, 2000);
+    expect(capped.liveKeys, 1600);
+    expect(capped.units.single.token, 'tok_1');
+
+    final unlimited = await dryRun({
+      'keyLimit': null,
+      'liveKeys': 5000,
+      'units': <Object?>[],
+    });
+    expect(unlimited.keyLimit, isNull);
+    expect(unlimited.liveKeys, 5000);
+
+    final older = await dryRun({
+      'units': [
+        {'outcome': 'created', 'pending': ['fr']},
+      ],
+    });
+    expect(older.keyLimit, isNull);
+    expect(older.liveKeys, isNull);
+    expect(older.units.single.token, isNull);
+  });
+
   test('handles a non-JSON error body', () async {
     final client = clientReturning((req) => http.Response('Bad Gateway', 502));
 

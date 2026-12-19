@@ -6,11 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   final base = Uri.parse('https://api.easyi18n.com');
 
-  group('manifest URL builders (F1)', () {
+  group('manifest URL builders (F1), asking for schema 2 (#3361)', () {
     test('by opaque id', () {
       expect(
         buildManifestUrl(base, 'N7Nayd', 'production').toString(),
-        'https://api.easyi18n.com/v1/projects/N7Nayd/manifest?channel=production',
+        'https://api.easyi18n.com/v1/projects/N7Nayd/manifest?channel=production&schema=2',
       );
     });
 
@@ -18,7 +18,7 @@ void main() {
       expect(
         buildManifestUrlByHandle(base, 'acme', 'dogfood', 'production')
             .toString(),
-        'https://api.easyi18n.com/v1/@acme/dogfood/manifest?channel=production',
+        'https://api.easyi18n.com/v1/@acme/dogfood/manifest?channel=production&schema=2',
       );
     });
 
@@ -27,7 +27,7 @@ void main() {
         buildManifestUrlByHandle(
                 Uri.parse('https://x/'), 'acme', 'dogfood', 'production')
             .toString(),
-        'https://x/v1/@acme/dogfood/manifest?channel=production',
+        'https://x/v1/@acme/dogfood/manifest?channel=production&schema=2',
       );
     });
   });

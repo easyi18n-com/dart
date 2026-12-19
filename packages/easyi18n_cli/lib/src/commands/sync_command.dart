@@ -11,6 +11,7 @@ import '../exceptions.dart';
 import '../fill_completeness.dart';
 import '../logger.dart';
 import '../output_format.dart';
+import '../publish_runner.dart';
 import '../resolve.dart';
 import '../security.dart';
 import '../session.dart';
@@ -392,6 +393,7 @@ class SyncCommand extends Command<int>
         configPath: configPath,
         logger: _logger,
         force: force,
+        wait: _wait,
         onPublished: (published) {
           _reportPublished(published);
           partial = report(
@@ -1148,6 +1150,7 @@ class SyncCommand extends Command<int>
       published.markupRejectedTotal,
       'Markup gate',
     );
+    PublishRunner.warnJob(_logger, published);
   }
 
   /// Warn, never fail: `--require-complete` already exists for CI that wants

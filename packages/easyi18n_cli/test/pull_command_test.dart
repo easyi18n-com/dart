@@ -1023,12 +1023,13 @@ void main() {
       });
     }
 
-    test('a file that already says what this pull serves is not refused',
-        () async {
-      target('es.json').writeAsStringSync(
-          '{\n  "hello": "Buenos días",\n  "bye": "Adiós"\n}');
+    test('a file that already says what this pull serves is not refused, '
+        'and is kept as it is (#3280)', () async {
+      const layout = '{\n  "hello": "Buenos días",\n  "bye": "Adiós"\n}';
+      target('es.json').writeAsStringSync(layout);
       expect(await pull(v2), 0);
-      expect(target('es.json').readAsStringSync(), v2['json/es.json']);
+      expect(target('es.json').readAsStringSync(), layout);
+      expect(target('de.json').readAsStringSync(), v2['json/de.json']);
     });
 
     test('a file that is no longer JSON is a changed file', () async {
@@ -1178,10 +1179,11 @@ void main() {
       await pull(arb('2026-10-11T23:12:05Z', 'Hola'));
 
       // The change is in the dashboard too: the next render says the same
-      // under a newer stamp, and replaces the file with no flag.
+      // under a newer stamp, so the pull goes on with no flag and leaves the
+      // file as it is, stamp included (#3280).
       file.writeAsStringSync(arb('2026-10-11T23:12:05Z', 'Buenas'));
       expect(await pull(arb('2026-10-12T08:00:00Z', 'Buenas')), 0);
-      expect(file.readAsStringSync(), arb('2026-10-12T08:00:00Z', 'Buenas'));
+      expect(file.readAsStringSync(), arb('2026-10-11T23:12:05Z', 'Buenas'));
 
       // A tool that only re-stamps the file changed nothing.
       file.writeAsStringSync(arb('2026-10-13T00:00:00Z', 'Buenas'));
@@ -1201,6 +1203,121 @@ void main() {
               .run(['--config', config, 'pull']),
           0);
       expect(file.readAsStringSync(), '"hi" = "Qué tal";\n');
+    });
+  });
+
+  // Each render of one version stamps `@@last_modified` anew: written
+  // anyway, every pull left a one-line diff in every ARB file (#3280).
+  group('a file that already says what the pull serves is kept (#3280)', () {
+    const first = '2026-12-11T12:58:57.620352Z';
+    const second = '2026-12-11T12:59:03.080390Z';
+    String arb(String locale, String stamp, String hello) =>
+        '{\n  "@@locale": "$locale",\n  "@@last_modified": "$stamp",\n'
+        '  "hello": "$hello"\n}';
+    Map<String, String> render(String stamp, {String fr = 'Bonjour'}) => {
+      'arb/app_en.arb': arb('en', stamp, 'Hello'),
+      'arb/app_es.arb': arb('es', stamp, 'Hola'),
+      'arb/app_fr.arb': arb('fr', stamp, fr),
+    };
+    late String config;
+
+    File target(String locale) =>
+        File('${dir.path}/lib/l10n/app_$locale.arb');
+
+    Future<int?> pull(Map<String, String> files,
+            [List<String> flags = const []]) =>
+        runnerWith(files: files).run(['--config', config, 'pull', ...flags]);
+
+    final refuses = throwsA(
+        isA<CliException>().having((e) => e.code, 'code', 'edited_targets'));
+
+    setUp(() async {
+      config = writeConfig();
+      expect(await pull(render(first)), 0);
+    });
+
+    test('a second pull of one version changes no byte', () async {
+      expect(await pull(render(second)), 0);
+      for (final locale in ['en', 'es', 'fr']) {
+        expect(target(locale).readAsStringSync(),
+            render(first)['arb/app_$locale.arb']);
+      }
+    });
+
+    test('a version that changes one language rewrites that file alone',
+        () async {
+      expect(await pull(render(second, fr: 'Salut')), 0);
+      expect(target('en').readAsStringSync(), arb('en', first, 'Hello'));
+      expect(target('es').readAsStringSync(), arb('es', first, 'Hola'));
+      expect(target('fr').readAsStringSync(), arb('fr', second, 'Salut'));
+    });
+
+    test('a reformatted file that says the same is left as it is', () async {
+      final reindented = '${const JsonEncoder.withIndent('    ')
+          .convert(jsonDecode(target('es').readAsStringSync()))}\n';
+      target('es').writeAsStringSync(reindented);
+      expect(await pull(render(second)), 0);
+      expect(target('es').readAsStringSync(), reindented);
+    });
+
+    test('a hand edit still stops the pull, and --force replaces that file '
+        'alone', () async {
+      final edited = arb('es', first, 'Hola!!');
+      target('es').writeAsStringSync(edited);
+      await expectLater(pull(render(second)), refuses);
+      expect(target('es').readAsStringSync(), edited);
+
+      expect(await pull(render(second), ['--force']), 0);
+      expect(target('es').readAsStringSync(), arb('es', second, 'Hola'));
+      expect(target('en').readAsStringSync(), arb('en', first, 'Hello'));
+    });
+
+    // An ARB saved in Latin-1 or UTF-16 says something else; read as UTF-8
+    // with no allowance, it threw out of `pull` instead (#3332). Each test
+    // reaches one reader first: the record's guard, then the check that
+    // keeps a file under --force and with no record.
+    group('a target that is not UTF-8', () {
+      const notUtf8 = [0xff, 0xfe, 0x7b];
+
+      test('is a changed file: the pull stops and leaves it as it is',
+          () async {
+        target('es').writeAsBytesSync(notUtf8);
+        await expectLater(
+            pull(render(second)),
+            throwsA(isA<CliException>()
+                .having((e) => e.code, 'code', 'edited_targets')
+                .having((e) => e.details['edited'], 'edited', [
+              {'file': 'lib/l10n/app_es.arb'},
+            ])));
+        expect(target('es').readAsBytesSync(), notUtf8);
+      });
+
+      test('is replaced by --force', () async {
+        target('es').writeAsBytesSync(notUtf8);
+        expect(await pull(render(second), ['--force']), 0);
+        expect(target('es').readAsStringSync(), arb('es', second, 'Hola'));
+      });
+
+      test('with no record, is replaced', () async {
+        CliState.fileFor(config).deleteSync();
+        target('es').writeAsBytesSync(notUtf8);
+        expect(await pull(render(second)), 0);
+        expect(target('es').readAsStringSync(), arb('es', second, 'Hola'));
+      });
+    });
+
+    test('a kept file goes on record: an edit to it stops the next pull',
+        () async {
+      // A record from before digests vouches for no file, so only the pull
+      // that keeps them can.
+      final state = CliState.fileFor(config);
+      state.writeAsStringSync(jsonEncode(
+          (jsonDecode(state.readAsStringSync()) as Map)..remove('digests')));
+      expect(await pull(render(second)), 0);
+      expect(target('es').readAsStringSync(), arb('es', first, 'Hola'));
+
+      target('es').writeAsStringSync(arb('es', first, 'Hola!!'));
+      await expectLater(pull(render(second)), refuses);
     });
   });
 

@@ -26,6 +26,9 @@ void main() {
   late List<http.Request> requests;
   late int estimateMc;
   late bool overCap;
+  // What each dry run adds for the key cap across batches (#3093).
+  late Map<String, Object?> capView;
+  late List<Object?> Function(List<Object?> units) dryUnits;
   late Map<String, Object?> operation;
   late Directory dir;
   // What the write-ahead log held for each real request at the moment the
@@ -36,16 +39,22 @@ void main() {
   // a second tool call can land in.
   late Duration latency;
   late String requestState;
+  // The outcome a real push's answer gives each unit it was sent (#3160).
+  late String Function(Map<String, Object?> unit) outcomeOf;
   late Future<McpHarness> Function() restart;
 
   setUp(() {
     requests = [];
     estimateMc = 42000;
     overCap = false;
+    capView = {};
+    dryUnits = (_) => [];
     logAtSend = {};
     realReply = {};
     latency = Duration.zero;
     requestState = 'done';
+    outcomeOf = (unit) =>
+        unit['previousSource'] == null ? 'created' : 'carriedOver';
     operation = {
       'operation_id': 'op_1',
       'action': 'translate',
@@ -92,8 +101,9 @@ void main() {
           'availableCredits': 0,
           'accepted': true,
           'wouldExceedKeyCap': overCap,
+          ...capView,
           'targetLangs': ['fr', 'de'],
-          'units': [],
+          'units': dryUnits(units),
         }), 200);
       }
       final requestId = body['requestId'] as String;
@@ -115,7 +125,13 @@ void main() {
             'estimatedCredits': 20000,
             'balance': 900000,
             'accepted': true,
-            'units': [],
+            'units': [
+              for (final unit in units)
+                {
+                  'token': 't',
+                  'outcome': outcomeOf((unit as Map).cast<String, Object?>()),
+                },
+            ],
           }), 200);
     }
     if (req.url.path.contains('/requests/')) {
@@ -722,6 +738,34 @@ void main() {
     });
   }
 
+  // #3093: each batch fits alone, so no batch says it is over the cap.
+  for (final (live, refused) in [(1700, true), (1699, false)]) {
+    test('batches that fit alone and $live live keys '
+        '${refused ? 'are' : 'are not'} plan_limit', () async {
+      capView = {'keyLimit': 2000, 'liveKeys': live};
+      // 300 new keys in the first batch and 1 in the second.
+      dryUnits = (units) => [
+        for (var i = 0; i < (units.length == 500 ? 300 : 1); i++)
+          {
+            'token': 't${units.length}_$i',
+            'outcome': 'created',
+            'pending': <String>[],
+            'translated': <String>[],
+          },
+      ];
+      final result = await call({'operation_id': 'op_1'}, units: 501);
+      if (refused) {
+        expect(errorOf(result)['code'], 'plan_limit');
+        expect(realPushes(), isEmpty);
+        expect(lockfile().existsSync(), isFalse);
+      } else {
+        expect(result.isError, isNot(true),
+            reason: '${result.structuredContent}');
+        expect(realPushes(), hasLength(2));
+      }
+    });
+  }
+
   test('a free push needs no operation and logs under free/', () async {
     estimateMc = 0;
     final result = await call({}, units: 1);
@@ -769,6 +813,68 @@ void main() {
     final lock = lockfile().readAsStringSync();
     expect(lock, contains('"String 0"'));
     expect(lock, isNot(contains('"Old 0"')));
+  });
+
+  // #3160: the new text was already a live key, so the server matched it and
+  // left the old text live: the lockfile keeps it.
+  test('the old text of an edit the server matched stays without prune',
+      () async {
+    estimateMc = 0;
+    outcomeOf = (_) => 'matched';
+    final result = await call({}, units: 1, extraFiles: {
+      'easyi18n.lock': '{"version": 1, "project": "proj_abc", "units": '
+          '[{"source": "Old 0"}]}\n',
+    });
+    expect(result.isError, isNot(true), reason: '${result.structuredContent}');
+    expect(bodyOf(realPushes().single)['units'], [
+      {'source': 'String 0', 'previousSource': 'Old 0'},
+    ]);
+    final lock = lockfile().readAsStringSync();
+    expect(lock, contains('"String 0"'));
+    expect(lock, contains('"Old 0"'));
+  });
+
+  // #3160: a call that resumes the push never saw the answers of the batches
+  // an earlier call sent, so an edit in one of them keeps its old text. An
+  // edit in a batch this call sends drops it once the server carries it over.
+  test('a resumed push keeps the old text of edits sent by an earlier call',
+      () async {
+    estimateMc = 0;
+    final harness = await start(units: 1501, extraFiles: {
+      'lib/edits.dart': "final a = tr('Edit one A', ctx: 'a');\n"
+          "final z = tr('Edit last', ctx: 'z');\n",
+      'easyi18n.lock': jsonEncode({
+        'version': 1,
+        'project': 'proj_abc',
+        'units': [
+          {'source': 'Old A', 'ctx': 'a'},
+          {'source': 'Old Z', 'ctx': 'z'},
+        ],
+      }),
+    });
+    realReply[1] = http.Response('response lost', 503);
+    expect(errorOf(await harness.call('push', {}))['code'],
+        'request_unresolved');
+    expect((await harness.call('fill_status')).isError, isNot(true));
+    realReply.clear();
+    final resumed = await (await restart()).call('push', {});
+    expect(resumed.isError, isNot(true), reason: '${resumed.structuredContent}');
+
+    int batchOf(String previous) => [
+      for (final r in realPushes().map(bodyOf))
+        if ((r['units'] as List).any((u) => (u as Map)['previousSource'] ==
+            previous))
+          r['batchIndex'] as int,
+    ].single;
+    expect(realPushes().map((r) => bodyOf(r)['batchIndex']), [0, 1, 2, 3]);
+    expect(batchOf('Old A'), lessThan(2), reason: 'sent by the first call');
+    expect(batchOf('Old Z'), greaterThanOrEqualTo(2),
+        reason: 'sent by the resumed call');
+    final lock = lockfile().readAsStringSync();
+    expect(lock, contains('"Edit one A"'));
+    expect(lock, contains('"Old A"'));
+    expect(lock, contains('"Edit last"'));
+    expect(lock, isNot(contains('"Old Z"')));
   });
 
   test('an intent still sent refuses before any request', () async {

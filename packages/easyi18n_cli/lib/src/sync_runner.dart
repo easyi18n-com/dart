@@ -13,6 +13,7 @@ import 'catalog_layout.dart';
 import 'config.dart';
 import 'exceptions.dart';
 import 'logger.dart';
+import 'publish_runner.dart';
 import 'pull_runner.dart';
 import 'push_runner.dart' show creditsOf, exhaustedJson, refusedJson;
 import 'state.dart';
@@ -690,14 +691,16 @@ class SyncRunner {
     required String configPath,
     required CliLogger logger,
     required void Function(PublishOutcome) onPublished,
+    required Future<void> Function(Duration) wait,
     bool force = false,
   }) async {
-    final published = await client.publish(
+    final published = await const PublishRunner().settle(
+        client, projectId, logger, wait: wait, await client.publish(
       projectId: projectId,
       incompleteMode: 'skip',
       skipIfIdentical: true,
       requiredOutputFormat: config.format,
-    );
+    ));
     onPublished(published);
     final version = await PullRunner(logger).pullOnce(
       client: client,
@@ -1005,6 +1008,7 @@ class SyncDelivery {
     'unchanged': published.unchanged,
     'key_count': published.keyCount,
     'refused': refusedJson(published),
+    ...published.jobJson,
     'pulled_version': pulledVersion,
     'languages': languages?.toJson(),
   };

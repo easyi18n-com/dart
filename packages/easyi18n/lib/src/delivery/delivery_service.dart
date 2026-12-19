@@ -4,22 +4,26 @@ import 'bundle_store.dart';
 import 'cdn_client.dart';
 
 /// The manifest endpoint for a project on a delivery origin:
-/// `{baseUrl}/v1/projects/{projectId}/manifest?channel={channel}`. Bundle URLs
-/// are then read from the manifest itself, so they can point at the CDN or the
-/// backend origin transparently.
+/// `{baseUrl}/v1/projects/{projectId}/manifest?channel={channel}&schema=2`.
+/// Bundle URLs are then read from the manifest itself, so they can point at
+/// the CDN or the backend origin transparently. `schema=2` lists a bundle past
+/// [CdnClient.maxResponseBytes] with its parts; an origin that ignores it
+/// answers the manifest without parts, which is read the same way.
 Uri buildManifestUrl(Uri baseUrl, String projectId, String channel) {
   final base = baseUrl.toString().replaceFirst(RegExp(r'/+$'), '');
-  return Uri.parse('$base/v1/projects/$projectId/manifest?channel=$channel');
+  return Uri.parse(
+      '$base/v1/projects/$projectId/manifest?channel=$channel&schema=2');
 }
 
 /// The manifest endpoint addressed by the human-readable pair:
-/// `{baseUrl}/v1/@{handle}/{slug}/manifest?channel={channel}` (F1). Same payload
-/// as [buildManifestUrl]; the bundle URLs it advertises point back at the
-/// canonical `/v1/projects/{id}/...` path, so bundles stay on the cached origin.
+/// `{baseUrl}/v1/@{handle}/{slug}/manifest?channel={channel}&schema=2` (F1).
+/// Same payload as [buildManifestUrl]; the bundle URLs it advertises point back
+/// at the canonical `/v1/projects/{id}/...` path, so bundles stay on the cached
+/// origin.
 Uri buildManifestUrlByHandle(
     Uri baseUrl, String handle, String slug, String channel) {
   final base = baseUrl.toString().replaceFirst(RegExp(r'/+$'), '');
-  return Uri.parse('$base/v1/@$handle/$slug/manifest?channel=$channel');
+  return Uri.parse('$base/v1/@$handle/$slug/manifest?channel=$channel&schema=2');
 }
 
 /// The auto-capture endpoint for a project:
@@ -33,7 +37,8 @@ Uri buildCaptureUrl(Uri baseUrl, String projectId) {
 /// startup, then conditionally refresh against the manifest and download only
 /// the bundles whose content address changed. Throws nothing on a network/parse
 /// failure during [refresh] except a [DeliveryException] the caller swallows -
-/// hot-update is best-effort, the floor always serves.
+/// hot-update is best-effort, the floor always serves. A locale whose bundle
+/// fails keeps its last-good one while the others update.
 class DeliveryService {
   DeliveryService({
     required this.client,
@@ -114,11 +119,24 @@ class DeliveryService {
       // Resolve the (root-relative) bundle URL against the manifest URL we
       // actually fetched, so the bundle is pulled from the same host/CDN as the
       // manifest. Absolute URLs (legacy manifests) resolve to themselves.
-      final bundle = await client.fetchBundle(
-        manifestUrl.resolveUri(Uri.parse(entry.url)),
-        locale: locale,
-        expectedHash: entry.bundleHash,
-      );
+      final Bundle bundle;
+      try {
+        bundle = entry.parts != null &&
+                (entry.bytes ?? 0) > CdnClient.maxResponseBytes
+            ? await client.fetchBundleParts(manifestUrl, entry, locale: locale)
+            : await client.fetchBundle(
+                manifestUrl.resolveUri(Uri.parse(entry.url)),
+                locale: locale,
+                expectedHash: entry.bundleHash,
+              );
+      } on DeliveryException catch (e) {
+        // The 429 is the project's window: every request after it gets one.
+        if (e.status == 429) break;
+        continue;
+      } on FormatException {
+        // A url of the entry or of a part that does not parse.
+        continue;
+      }
       await store.saveBundle(bundle);
       changed[locale] = bundle;
       hashes[locale] = entry.bundleHash;

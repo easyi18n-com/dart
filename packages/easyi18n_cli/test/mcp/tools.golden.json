@@ -258,7 +258,7 @@
   },
   {
     "name": "publish",
-    "description": "Freeze the current translations into a new version and serve it: this is what readers see. Call authorize {action: publish} first. With a key in EASYI18N_TOKEN, pass the operation_id it returns once the human approves; when it answers that none is needed, as it does for the human's easyi18n login, publish without one. The server refuses an incomplete snapshot unless the human lowers require_complete. Not undoable by itself; rollback goes through authorize again.",
+    "description": "Freeze the current translations into a new version and serve it: this is what readers see. Call authorize {action: publish} first. With a key in EASYI18N_TOKEN, pass the operation_id it returns once the human approves; when it answers that none is needed, as it does for the human's easyi18n login, publish without one. The server refuses an incomplete snapshot unless the human lowers require_complete. Not undoable by itself; rollback goes through authorize again. A large publish runs as a server job: past 45 s this returns state publishing with a publish_job_id; call publish {publish_job_id} to keep waiting.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -269,6 +269,10 @@
         "operation_id": {
           "type": "string",
           "description": "The approved publish operation. Required unless authorize answered that none is needed."
+        },
+        "publish_job_id": {
+          "type": "string",
+          "description": "Resume waiting on the publish job an earlier call returned. Sends nothing new to publish."
         },
         "approved_only": {
           "type": "boolean",

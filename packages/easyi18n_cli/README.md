@@ -23,6 +23,16 @@ dart pub add dev:easyi18n_cli
 dart run easyi18n_cli:easyi18n pull
 ```
 
+If `dart pub add` fails with `version solving failed` because a code
+generator in your app needs an older analyzer than the CLI, as every
+freezed 3 release does, keep the generator and install the CLI globally
+instead. Give the version, so every machine and CI job runs the same one:
+
+```sh
+dart pub global activate easyi18n_cli <version>
+easyi18n pull
+```
+
 **Non-Flutter / CI**: activate globally:
 
 ```sh
@@ -323,7 +333,9 @@ dart run easyi18n_cli:easyi18n extract
 would be registered, what's new, what's edited, what's orphaned, and which calls
 are dynamic. An edited string keeps its key: `push` updates its text. Use
 `--fail-on-orphans` as a CI drift check; it also fails on the old text of an
-edit until a `push` sends the edit and drops that text from the lockfile.
+edit until a `push` drops that text from the lockfile. A push drops it when the
+server moves the key to the new text; when the new text was already a key, the
+old one stays live on the server and an orphan until `push --prune`.
 
 ### `rollback`: undo a bad publish
 

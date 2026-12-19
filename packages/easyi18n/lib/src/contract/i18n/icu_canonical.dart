@@ -101,18 +101,32 @@ String canonicalizeCtx(String? ctx) {
 
 final RegExp _literalSelector = RegExp(r'^=(\d+)$');
 
+/// The digits of a `=N` selector as `N` prints: without leading zeros, so two
+/// spellings of one number are one key. Any length (#1923), in linear time:
+/// a `BigInt` took the square of it to parse and to print (#3167).
+String _literalDigits(String digits) {
+  var start = 0;
+  while (start < digits.length - 1 && digits.codeUnitAt(start) == 0x30) {
+    start++;
+  }
+  return digits.substring(start);
+}
+
+/// Numeric order of two [_literalDigits]: the shorter is the smaller, and two
+/// as long compare digit by digit.
+int _compareLiterals(String a, String b) =>
+    a.length != b.length ? a.length - b.length : a.compareTo(b);
+
 String _canonicalPlural(Map<String, String> forms) {
   final cldrNames = {for (final c in PluralCategory.values) c.cldrName};
-  // BigInt: same bytes as `int` for every N that fits one, and no throw past
-  // it (#1923).
-  final literals = <BigInt, String>{};
+  final literals = <String, String>{};
   final cldr = <String, String>{};
   final nonCldr = <String, String>{};
 
   for (final entry in forms.entries) {
     final match = _literalSelector.firstMatch(entry.key);
     if (match != null) {
-      literals[BigInt.parse(match.group(1)!)] = entry.value;
+      literals[_literalDigits(match.group(1)!)] = entry.value;
     } else if (cldrNames.contains(entry.key)) {
       cldr[entry.key] = entry.value;
     } else {
@@ -121,7 +135,7 @@ String _canonicalPlural(Map<String, String> forms) {
   }
 
   final buf = StringBuffer('{$kCanonicalPluralVar, plural,');
-  for (final n in literals.keys.toList()..sort()) {
+  for (final n in literals.keys.toList()..sort(_compareLiterals)) {
     buf.write(' =$n{${_body(literals[n]!)}}');
   }
   for (final category in PluralCategory.values) {

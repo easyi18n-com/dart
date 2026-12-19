@@ -56,6 +56,7 @@ void main() {
     List<Map<String, Object?>> exhausted = const [],
     int pendingSkipped = 0,
     int publishStatus = 201,
+    bool publishAsJob = false,
     int pullStatus = 200,
     /// Real POSTs from this index on answer 500.
     int? failFromAttempt,
@@ -100,7 +101,23 @@ void main() {
         ...override,
       }), 200, headers: headers);
     }
+    if (path.endsWith('/publish-jobs/job_s')) {
+      return http.Response(jsonEncode({
+        'publishJobId': 'job_s', 'status': 'published',
+        'progress': {'phase': 'commit'},
+        'result': {
+          'versionId': '2026.08.11.1', 'keyCount': 2, 'served': false,
+          'reason': 'published_after_start',
+        },
+      }), 200, headers: headers);
+    }
     if (path.endsWith('/publish')) {
+      if (publishAsJob) {
+        return http.Response(jsonEncode({
+          'publishJobId': 'job_s', 'status': 'running',
+          'progress': {'phase': 'keys', 'keysRead': 1, 'keysTotal': 2},
+        }), 202, headers: {...headers, 'retry-after': '3'});
+      }
       if (publishStatus != 201) {
         return http.Response('{"error":"publish_down"}', publishStatus);
       }
@@ -150,6 +167,40 @@ void main() {
     expect(out, hasLength(1), reason: '--json emits exactly one record');
     return jsonDecode(out.single.line) as Map<String, Object?>;
   }
+
+  // #3370: sync publishes through the door push --publish does.
+  test('a publish the server runs as a job is followed to its version',
+      () async {
+    final waits = <Duration>[];
+    final command = SyncCommand(
+      output: CliOutput(
+        logger: CliLogger(out: transcript.out, err: transcript.err),
+      )..json = true,
+      environment: const {'EASYI18N_TOKEN': 'eik_x'},
+      apiClientFactory: ({required baseUrl, required token}) =>
+          TranslationsApiClient(
+            baseUrl: baseUrl, token: token,
+            httpClient: clientWith(publishAsJob: true),
+          ),
+      wait: (d) async => waits.add(d),
+    );
+    final runner = CommandRunner<int>('easyi18n', '')
+      ..argParser.addOption('config')
+      ..addCommand(command);
+    expect(await runner.run(['--config', config, 'sync', '--yes']), 0,
+        reason: transcript.records.toString());
+    final delivery = payloadOf()['delivery']! as Map<String, Object?>;
+    expect(delivery['version_id'], '2026.08.11.1');
+    expect(delivery['publish_job_id'], 'job_s');
+    expect(delivery['served'], isFalse);
+    expect(transcript.records.where((r) => r.channel == 'err'),
+        contains(isA<TranscriptRecord>().having((r) => r.line, 'line',
+            allOf(contains('served: false'),
+                contains('published_after_start')))));
+    expect(requests.where((r) => r.url.path.endsWith('/publish')),
+        hasLength(1));
+    expect(waits, contains(const Duration(seconds: 3)));
+  });
 
   group('consent', () {
     // JSON is a wire, not a person. Exiting 0 having spent nothing would read

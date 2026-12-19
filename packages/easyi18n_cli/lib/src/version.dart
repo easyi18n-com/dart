@@ -11,4 +11,4 @@
 /// release someone bumps without touching it, and then `--version` lies, which
 /// is strictly worse than having no flag: the answer looks authoritative
 /// (#695).
-const String packageVersion = '1.4.0';
+const String packageVersion = '1.5.0';

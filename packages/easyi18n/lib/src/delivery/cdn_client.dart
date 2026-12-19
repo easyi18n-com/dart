@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../contract/i18n/text_hash.dart' show kMessageTokenAlgoVersion;
@@ -11,8 +12,11 @@ import '../contract/models/manifest.dart';
 /// update available" (network error, bad status, or a content-integrity
 /// violation). Hot-update is best-effort: the offline floor still serves.
 class DeliveryException implements Exception {
-  DeliveryException(this.message);
+  DeliveryException(this.message, {this.status});
   final String message;
+
+  /// The HTTP status that failed the fetch, when one did.
+  final int? status;
   @override
   String toString() => 'DeliveryException: $message';
 }
@@ -43,18 +47,24 @@ class CdnClient {
 
   /// Upper bound on a delivery response body. The origin is only as trusted as
   /// the manifest author; an unbounded stream would otherwise OOM the client
-  /// before the bundle hash can even be checked.
-  static const int _maxResponseBytes = 32 * 1024 * 1024;
+  /// before the bundle hash can even be checked. A bundle past it comes in
+  /// parts ([fetchBundleParts]).
+  static const int maxResponseBytes = 32 * 1024 * 1024;
+
+  /// Upper bounds of a bundle served in parts and of each part (§12.9 of
+  /// `publish-versioning.md`).
+  static const int _maxPartsBytes = 128 * 1024 * 1024;
+  static const int _maxPartBytes = 8 * 1024 * 1024;
 
   /// GET [url] streaming into a buffer, aborting a body that declares or grows
-  /// past [_maxResponseBytes] instead of reading it whole.
+  /// past [cap] instead of reading it whole.
   Future<http.Response> _getCapped(Uri url,
-      {Map<String, String>? headers}) async {
+      {Map<String, String>? headers, int cap = maxResponseBytes}) async {
     final request = http.Request('GET', url);
     if (headers != null) request.headers.addAll(headers);
     final streamed = await _client.send(request);
     final declared = streamed.contentLength;
-    if (declared != null && declared > _maxResponseBytes) {
+    if (declared != null && declared > cap) {
       // Rejecting before reading would otherwise leave the response stream
       // unlistened and leak the socket; cancel it explicitly.
       await streamed.stream.listen(null).cancel();
@@ -63,8 +73,8 @@ class CdnClient {
     final builder = BytesBuilder(copy: false);
     await for (final chunk in streamed.stream) {
       builder.add(chunk);
-      if (builder.length > _maxResponseBytes) {
-        throw DeliveryException('response exceeded $_maxResponseBytes bytes');
+      if (builder.length > cap) {
+        throw DeliveryException('response exceeded $cap bytes');
       }
     }
     return http.Response.bytes(
@@ -126,22 +136,69 @@ class CdnClient {
     Uri url, {
     required String locale,
     required String expectedHash,
+  }) async =>
+      _verified(await _get(url, 'bundle'), locale, expectedHash);
+
+  /// GET + verify the bundle of [entry] from its parts, each resolved against
+  /// [base]: the declared sizes before the first request, each part's size
+  /// and `sha256`, then the joined bytes as [fetchBundle] verifies a bundle.
+  Future<Bundle> fetchBundleParts(
+    Uri base,
+    ManifestLocale entry, {
+    required String locale,
   }) async {
+    final (parts, bytes) = (entry.parts, entry.bytes);
+    if (parts == null || bytes == null) {
+      throw DeliveryException('$locale lists no parts');
+    }
+    if (bytes > _maxPartsBytes) {
+      throw DeliveryException('$locale is $bytes bytes, past $_maxPartsBytes');
+    }
+    if (parts.any((p) => p.bytes < 0 || p.bytes > _maxPartBytes) ||
+        parts.fold(0, (sum, p) => sum + p.bytes) != bytes) {
+      throw DeliveryException('$locale parts do not make its $bytes bytes');
+    }
+    final joined = Uint8List(bytes);
+    var at = 0;
+    for (final (n, part) in parts.indexed) {
+      // The manifest may give the sha256 of a body shorter than its bytes.
+      final got = await _get(base.resolveUri(Uri.parse(part.url)),
+          '$locale part $n', cap: part.bytes);
+      if (got.length != part.bytes) {
+        throw DeliveryException('$locale part $n is not ${part.bytes} bytes');
+      }
+      if (sha256.convert(got).toString() != part.sha256) {
+        throw DeliveryException('$locale part $n sha256 mismatch');
+      }
+      joined.setRange(at, at + part.bytes, got);
+      at += part.bytes;
+    }
+    return _verified(joined, locale, entry.bundleHash);
+  }
+
+  /// The body of a 200 to a GET of [url], at most [cap] bytes.
+  Future<Uint8List> _get(Uri url, String what,
+      {int cap = maxResponseBytes}) async {
     final http.Response res;
     try {
-      res = await _getCapped(url);
+      res = await _getCapped(url, cap: cap);
     } on DeliveryException {
       rethrow;
     } catch (e) {
-      throw DeliveryException('bundle fetch failed: $e');
+      throw DeliveryException('$what fetch failed: $e');
     }
     if (res.statusCode != 200) {
-      throw DeliveryException('bundle status ${res.statusCode}');
+      throw DeliveryException('$what status ${res.statusCode}',
+          status: res.statusCode);
     }
+    return res.bodyBytes;
+  }
+
+  Bundle _verified(Uint8List bytes, String locale, String expectedHash) {
     final Bundle bundle;
     try {
       bundle = Bundle.fromJson(
-          jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>);
+          jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>);
     } catch (e) {
       throw DeliveryException('bundle parse failed: $e');
     }

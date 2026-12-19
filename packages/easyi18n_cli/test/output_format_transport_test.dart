@@ -17,7 +17,7 @@ void main() {
           'markupRejected': ['b'], 'markupRejectedTotal': 11};
     Future<Object> invoke(TranslationsApiClient client) => switch (operation) {
       'add' => client.addOutputFormat(projectId: 'p', format: 'arb'),
-      'publish' => client.publish(projectId: 'p'),
+      'publish' => client.publish(projectId: 'p').then((job) => job.outcome!),
       _ => client.restoreVersion(projectId: 'p', versionId: 'previous'),
     };
     late int calls;
@@ -127,7 +127,8 @@ void main() {
         return http.Response('{"versionId":"v1","unchanged":true}', 200);
       }));
     addTearDown(api.close);
-    final result = await api.publish(projectId: 'p', skipIfIdentical: true);
+    final result =
+        (await api.publish(projectId: 'p', skipIfIdentical: true)).outcome!;
     expect(result.unchanged, true);
     expect(result.versionId, 'v1');
   });

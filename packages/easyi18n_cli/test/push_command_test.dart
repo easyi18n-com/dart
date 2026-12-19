@@ -13,6 +13,14 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+/// What the fake server answers for each unit sent: it carries an edit's key
+/// over and mints a key for anything else. The dry run answers the same, as the
+/// real one predicts `carriedOver`. A test that needs an outcome which leaves
+/// the old text live passes its own (#3160); null leaves the unit out of the
+/// answer.
+String? _carryEveryEdit(Map<String, dynamic> unit) =>
+    unit['previousSource'] == null ? 'created' : 'carriedOver';
+
 void main() {
   late Directory dir;
   late StringBuffer out;
@@ -66,9 +74,10 @@ void main() {
   /// [unitCredits] credits and reports one pending lang. [balance] is the
   /// workspace TOTAL; [availableCredits] is what a new job may spend (omit to
   /// mean an older server that does not send the field). [confirm] answers the
-  /// prompt.
+  /// prompt. [outcomeFor] answers each unit sent.
   CommandRunner<int> runnerWith({
     int unitCredits = 10,
+    String? Function(Map<String, dynamic> unit) outcomeFor = _carryEveryEdit,
     int balance = 1000,
     int? availableCredits,
     bool confirm = true,
@@ -144,13 +153,14 @@ void main() {
             'targetLangs': ['fr'],
             'units': [
               for (final u in units)
-                {
-                  'key': 'k_${u['source']}',
-                  'token': 't',
-                  'outcome': 'created',
-                  'translated': <String>[],
-                  'pending': ['fr'],
-                },
+                if (outcomeFor(u) case final outcome?)
+                  {
+                    'key': 'k_${u['source']}',
+                    'token': 't',
+                    'outcome': outcome,
+                    'translated': <String>[],
+                    'pending': ['fr'],
+                  },
             ],
           }),
           200,
@@ -645,9 +655,10 @@ void build(c) {
     expect(lock.units.map((u) => u.source).toSet(), {'Gone', 'Hi'});
   });
 
-  // #3125: the server carried the key over and retired the old text, so the
-  // lockfile drops it with or without --prune. Kept, it read as an orphan and
-  // stopped the next edit in its ctx from pairing.
+  // #3125: the server answers `carriedOver`: it carried the key over and
+  // retired the old text, so the lockfile drops it with or without --prune.
+  // Kept, it read as an orphan and stopped the next edit in its ctx from
+  // pairing.
   test('without --prune, the old text of a sent edit leaves the lockfile',
       () async {
     File(lockFile().path).writeAsStringSync(
@@ -694,6 +705,79 @@ void f(c) {
     );
   });
 
+  // #3160: `matched` means the new text was already a live key and `contended`
+  // that nothing was written. Either way the old text is still a live key on
+  // the server, so the lockfile keeps it and `extract` reports the orphan.
+  test('without --prune, an edit the server did not carry over keeps its old '
+      'text', () async {
+    File(lockFile().path).writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'project': 'proj_abc',
+        'units': [
+          {'source': 'Hello'},
+          {'source': 'Save', 'ctx': 'button'},
+        ],
+      }),
+    );
+    writeSource('lib/main.dart', '''
+void f(c) {
+  c.tr('Hello!');
+  c.tr('Save!', ctx: 'button');
+}
+''');
+
+    expect(
+      await runnerWith(
+        outcomeFor: (u) => u['source'] == 'Hello!' ? 'matched' : 'contended',
+      ).run(['--config', writeConfig(), 'push', '--yes']),
+      0,
+    );
+
+    final sent = jsonDecode(translateCalls().last.body)['units'] as List;
+    expect(sent.map((u) => (u as Map)['previousSource']).toSet(),
+        {'Hello', 'Save'});
+    final lock = Lockfile.loadOrEmpty(lockFile(), project: 'x');
+    expect(
+      [for (final u in lock.units) (u.source, u.ctx)],
+      unorderedEquals([
+        ('Hello', null),
+        ('Hello!', null),
+        ('Save', 'button'),
+        ('Save!', 'button'),
+      ]),
+    );
+  });
+
+  // An answer without one unit per unit sent says nothing about any of them:
+  // no evidence the server retired an old text, so the lockfile keeps it.
+  test('an answer that lists no units keeps the old text of an edit',
+      () async {
+    File(lockFile().path).writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'project': 'proj_abc',
+        'units': [
+          {'source': 'Hello'},
+        ],
+      }),
+    );
+    writeSource('lib/main.dart', "void f(c) => c.tr('Hello!');\n");
+
+    expect(
+      await runnerWith(outcomeFor: (_) => null)
+          .run(['--config', writeConfig(), 'push', '--yes']),
+      0,
+    );
+
+    expect(
+      (jsonDecode(translateCalls().last.body)['units'] as List).single,
+      {'source': 'Hello!', 'previousSource': 'Hello'},
+    );
+    final lock = Lockfile.loadOrEmpty(lockFile(), project: 'x');
+    expect(lock.units.map((u) => u.source).toSet(), {'Hello', 'Hello!'});
+  });
+
   test('the next edit of that string pairs again without --prune', () async {
     File(lockFile().path).writeAsStringSync(
       jsonEncode({
@@ -728,7 +812,8 @@ void f(c) {
   });
 
   // A zero estimate writes the lockfile after the dry run alone: the server
-  // never applied the edit and still has the old text, so the lockfile keeps it.
+  // never applied the edit and still has the old text, so the lockfile keeps it
+  // although the dry run predicted `carriedOver`.
   test('a push with nothing sent for real keeps the old text of an edit',
       () async {
     File(lockFile().path).writeAsStringSync(

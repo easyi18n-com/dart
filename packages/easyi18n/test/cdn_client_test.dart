@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:easyi18n/src/contract/models/bundle.dart';
 import 'package:easyi18n/src/contract/models/manifest.dart';
 import 'package:easyi18n/src/delivery/cdn_client.dart';
@@ -143,6 +145,225 @@ void main() {
       }));
       expect(client.fetchManifest(manifestUrl),
           throwsA(isA<DeliveryException>()));
+    });
+  });
+
+  group('a schema=2 manifest entry (#3361)', () {
+    test('keeps bytes and parts through toJson, and one without them reads '
+        'as before', () {
+      final json = {
+        'version': 'v',
+        'bundleHash': 'h',
+        'url': '/b/hi.json',
+        'bytes': 9,
+        'parts': [
+          {'url': '/b/hi/0.part', 'sha256': 's0', 'bytes': 5},
+          {'url': '/b/hi/1.part', 'sha256': 's1', 'bytes': 4},
+        ],
+      };
+      final legacy = {'version': 'v', 'bundleHash': 'h', 'url': '/b/en.json'};
+
+      expect(ManifestLocale.fromJson(json).toJson(), json);
+      expect(ManifestLocale.fromJson(legacy).toJson(), legacy);
+      expect(ManifestLocale.fromJson(legacy).parts, isNull);
+    });
+  });
+
+  group('fetchBundleParts (#3361)', () {
+    const mib = 1024 * 1024;
+    final bundle = esBundle();
+    final raw = utf8.encode(jsonEncode(bundle.toJson()));
+    const cut = 40;
+    final served = [
+      Uint8List.sublistView(raw, 0, cut),
+      Uint8List.sublistView(raw, cut),
+    ];
+
+    ManifestLocale entry({
+      String? hash,
+      int? bytes,
+      List<int>? sizes,
+      List<String>? shas,
+    }) {
+      final partBytes = sizes ?? [for (final p in served) p.length];
+      return ManifestLocale(
+        version: 'v',
+        bundleHash: hash ?? bundle.bundleHash,
+        url: '/b/es.json',
+        bytes: bytes ?? raw.length,
+        parts: [
+          for (var n = 0; n < partBytes.length; n++)
+            ManifestPart(
+              url: '/b/es/$n.part',
+              sha256: shas?[n] ??
+                  (n < served.length
+                      ? sha256.convert(served[n]).toString()
+                      : '0' * 64),
+              bytes: partBytes[n],
+            ),
+        ],
+      );
+    }
+
+    (CdnClient, List<String>) origin(
+        [Uint8List Function(int n, Uint8List body)? alter, int status = 200]) {
+      final log = <String>[];
+      final client = CdnClient(MockClient((req) async {
+        log.add(req.url.path);
+        final n = int.parse(req.url.pathSegments.last.split('.').first);
+        if (status != 200) return http.Response('', status);
+        final body = n < served.length ? served[n] : Uint8List(8 * mib);
+        return http.Response.bytes(alter == null ? body : alter(n, body), 200);
+      }));
+      return (client, log);
+    }
+
+    test('joins the parts, resolved against the manifest URL, and verifies '
+        'the bundle', () async {
+      final (client, log) = origin();
+
+      final got =
+          await client.fetchBundleParts(manifestUrl, entry(), locale: 'es');
+
+      expect(got.messages['greeting'], 'Hola');
+      expect(got.bundleHash, bundle.bundleHash);
+      expect(log, ['/b/es/0.part', '/b/es/1.part']);
+    });
+
+    test('a part shorter than its bytes is refused', () async {
+      final (client, _) = origin((n, b) =>
+          n == 1 ? Uint8List.sublistView(b, 0, b.length - 1) : b);
+
+      await expectLater(
+          client.fetchBundleParts(manifestUrl, entry(), locale: 'es'),
+          throwsA(isA<DeliveryException>()
+              .having((e) => e.message, 'message', contains('part 1'))));
+    });
+
+    test('a part shorter than its bytes is refused even when the manifest '
+        'gives its sha256', () async {
+      final (client, _) = origin();
+
+      await expectLater(
+          client.fetchBundleParts(manifestUrl,
+              entry(sizes: [cut + 1, raw.length - cut - 1]), locale: 'es'),
+          throwsA(isA<DeliveryException>()
+              .having((e) => e.message, 'message', contains('part 0'))));
+    });
+
+    test('a part declared below zero bytes is refused before any request',
+        () async {
+      final (client, log) = origin();
+
+      await expectLater(
+          client.fetchBundleParts(
+              manifestUrl, entry(sizes: [raw.length + 1, -1]), locale: 'es'),
+          throwsA(isA<DeliveryException>()));
+      expect(log, isEmpty);
+    });
+
+    test('a part of zero bytes is asked for', () async {
+      final (client, log) = origin();
+
+      await expectLater(
+          client.fetchBundleParts(
+              manifestUrl, entry(sizes: [0, raw.length]), locale: 'es'),
+          throwsA(isA<DeliveryException>()));
+      expect(log, ['/b/es/0.part']);
+    });
+
+    test('a part is read no further than its bytes', () async {
+      var pulled = 0;
+      Stream<List<int>> endless() async* {
+        while (true) {
+          pulled += 1024;
+          yield Uint8List(1024);
+        }
+      }
+
+      final client = CdnClient(MockClient.streaming(
+          (req, _) async => http.StreamedResponse(endless(), 200)));
+
+      await expectLater(
+          client.fetchBundleParts(manifestUrl, entry(), locale: 'es'),
+          throwsA(isA<DeliveryException>()));
+      expect(pulled, lessThanOrEqualTo(2048));
+    });
+
+    test('a part that does not give its sha256 is refused', () async {
+      final (client, _) = origin();
+
+      await expectLater(
+          client.fetchBundleParts(manifestUrl,
+              entry(shas: [sha256.convert(served[0]).toString(), '0' * 64]),
+              locale: 'es'),
+          throwsA(isA<DeliveryException>()
+              .having((e) => e.message, 'message', contains('sha256'))));
+    });
+
+    test('parts that give their sha256 must still give the bundleHash',
+        () async {
+      final (client, _) = origin();
+
+      await expectLater(
+          client.fetchBundleParts(manifestUrl, entry(hash: 'deadbeef'),
+              locale: 'es'),
+          throwsA(isA<DeliveryException>()
+              .having((e) => e.message, 'message', contains('hash mismatch'))));
+    });
+
+    test('a 429 on a part carries its status', () async {
+      final (client, _) = origin(null, 429);
+
+      await expectLater(
+          client.fetchBundleParts(manifestUrl, entry(), locale: 'es'),
+          throwsA(isA<DeliveryException>()
+              .having((e) => e.status, 'status', 429)));
+    });
+
+    test('a part declared past 8 MiB is refused before any request',
+        () async {
+      final (client, log) = origin();
+
+      await expectLater(
+          client.fetchBundleParts(
+              manifestUrl, entry(bytes: 8 * mib + 1, sizes: [8 * mib + 1]),
+              locale: 'es'),
+          throwsA(isA<DeliveryException>()));
+      expect(log, isEmpty);
+    });
+
+    test('a part of exactly 8 MiB is asked for', () async {
+      final (client, log) = origin();
+
+      await expectLater(
+          client.fetchBundleParts(manifestUrl,
+              entry(bytes: 8 * mib, sizes: [8 * mib], shas: ['0' * 64]),
+              locale: 'es'),
+          throwsA(isA<DeliveryException>()));
+      expect(log, ['/b/es/0.part']);
+    });
+
+    test('parts that do not add up to its bytes are refused before any '
+        'request', () async {
+      final (client, log) = origin();
+
+      await expectLater(
+          client.fetchBundleParts(manifestUrl, entry(bytes: raw.length + 1),
+              locale: 'es'),
+          throwsA(isA<DeliveryException>()));
+      expect(log, isEmpty);
+    });
+
+    test('an entry without parts is refused before any request', () async {
+      final (client, log) = origin();
+      final whole = ManifestLocale(
+          version: 'v', bundleHash: bundle.bundleHash, url: '/b/es.json');
+
+      await expectLater(
+          client.fetchBundleParts(manifestUrl, whole, locale: 'es'),
+          throwsA(isA<DeliveryException>()));
+      expect(log, isEmpty);
     });
   });
 }

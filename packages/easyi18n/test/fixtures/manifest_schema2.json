@@ -1,0 +1,37 @@
+{
+  "channel": "production",
+  "locales": {
+    "en": {
+      "bundleHash": "016e307a92c083709d85150aa177038d5bde9d178337ae18569c32dfedc0e5f2",
+      "bytes": 232,
+      "parts": [
+        {
+          "bytes": 232,
+          "sha256": "3de422b8f5933cf41c4187451c28fef6ce4957dac934284e5f09db63d4f5d3d8",
+          "url": "/projects/pManifestContract/bundles/en/016e307a92c083709d85150aa177038d5bde9d178337ae18569c32dfedc0e5f2/0.part"
+        }
+      ],
+      "url": "/projects/pManifestContract/bundles/en/016e307a92c083709d85150aa177038d5bde9d178337ae18569c32dfedc0e5f2.json",
+      "version": "2026.12.13.1"
+    },
+    "es": {
+      "bundleHash": "c865322179ccd1a652d8724dcacfbb7623590e7a8ffd360532e3698b9a443ca7",
+      "bytes": 231,
+      "parts": [
+        {
+          "bytes": 231,
+          "sha256": "1c07f59cfd2c0ed77483fd9a36b23e03b7fe6d6008fcb00469cd9a09a9ed154c",
+          "url": "/projects/pManifestContract/bundles/es/c865322179ccd1a652d8724dcacfbb7623590e7a8ffd360532e3698b9a443ca7/0.part"
+        }
+      ],
+      "url": "/projects/pManifestContract/bundles/es/c865322179ccd1a652d8724dcacfbb7623590e7a8ffd360532e3698b9a443ca7.json",
+      "version": "2026.12.13.1"
+    }
+  },
+  "project": "pManifestContract",
+  "revision": "2026.12.13.1",
+  "schema": 2,
+  "tokenAlgoVersions": [
+    "m1"
+  ]
+}

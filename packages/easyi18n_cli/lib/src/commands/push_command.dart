@@ -370,7 +370,7 @@ class PushCommand extends Command<int> with JsonPresenter {
         // Only the dry run went out: the server still holds each edit's old
         // text, so the lockfile keeps it too.
         _runner.writeLock(lockFile, projectId, lock, extraction, prune,
-            sent: const []);
+            carried: const []);
         partial = report(lockfileWritten: true);
         PublishOutcome? published;
         if (publish) {
@@ -440,7 +440,7 @@ class PushCommand extends Command<int> with JsonPresenter {
         onSent: (sent) => partial = report(pushed: sent),
       );
       _runner.writeLock(lockFile, projectId, lock, extraction, prune,
-          sent: units);
+          carried: pushed.carried);
       partial = report(pushed: pushed, lockfileWritten: true);
 
       if (pushed.trackingTokens.isEmpty) {
@@ -731,9 +731,11 @@ class PushCommand extends Command<int> with JsonPresenter {
     final outcome = await _publisher.publish(
       client,
       projectId,
+      _logger,
       approvedOnly: approvedOnly,
       incompleteMode: incompleteMode,
       requiredOutputFormat: requiredOutputFormat,
+      wait: _wait,
     );
     // The itemized rows below are warnings (stderr). The count rides on the
     // success line so a log that captured stdout alone cannot read the
@@ -753,9 +755,11 @@ class PushCommand extends Command<int> with JsonPresenter {
     _logger.info(
       'Published ${outcome.versionId} (${outcome.keyCount} key(s))'
       '${refused == 0 ? '' : ', but $refused cell(s) were refused by a gate '
-          '(see the warnings)'}. '
-      'Live via delivery within one poll interval.',
+          '(see the warnings)'}.'
+      '${outcome.served == false ? '' : ' Live via delivery within one poll '
+          'interval.'}',
     );
+    PublishRunner.warnJob(_logger, outcome);
     // A gate refused these cells — they shipped the incomplete-mode fallback
     // instead. Warn (not fail): the publish itself succeeded, and a version
     // that is missing some cells is still a version (`ci-sync.md` §8).

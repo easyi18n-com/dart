@@ -266,11 +266,11 @@ Future<CallToolResult> _awaitDecision(
   final deadline = giveUpAt.isBefore(callEnds) ? giveUpAt : callEnds;
   final token = request.meta?.progressToken;
   var reported = 0;
-  final initialBudget = deadline.difference(started);
   Map<String, Object?> operation;
   try {
-    operation = await client.getOperation(operationId).timeout(
-        initialBudget > Duration.zero ? initialBudget : _waitPerCall);
+    // T bounds the polls, not this GET: a read that starts within one GET of
+    // T answers what it reads, as one that starts after T does (#2465).
+    operation = await client.getOperation(operationId).timeout(_waitPerCall);
   } on TimeoutException {
     return toolError('Could not read the approval in time. Retry authorize '
         'with the same operation_id.', code: 'approval_read_timeout',

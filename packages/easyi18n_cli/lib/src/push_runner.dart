@@ -97,6 +97,18 @@ class PushRunner {
     int? available;
     var needing = 0;
     var wouldExceedKeyCap = false;
+    // A dry run registers nothing, so every batch is judged against the same
+    // live keys: the push passes the cap when the distinct keys all its
+    // batches create do (#3093).
+    final created = <String>{};
+    int? keyLimit;
+    int? liveKeys;
+    bool overKeyCap() =>
+        wouldExceedKeyCap ||
+        (keyLimit != null &&
+            liveKeys != null &&
+            created.isNotEmpty &&
+            liveKeys + created.length > keyLimit);
     var skippedGated = 0;
     var skippedDisabled = 0;
     final tokens = <String>[];
@@ -105,13 +117,14 @@ class PushRunner {
     final budgetExhaustedPairs = <ExhaustedPair>[];
     final batches = <ManifestBatch>[];
     final targetLangs = <String>{};
+    final carried = <TranslateUnit>[];
     PushResult total() => PushResult(
       estimatedCredits: estimated,
       balance: balance,
       availableCredits: available,
       unitsNeedingTranslation: needing,
       trackingTokens: tokens,
-      wouldExceedKeyCap: wouldExceedKeyCap,
+      wouldExceedKeyCap: overKeyCap(),
       skippedGated: skippedGated,
       skippedDisabled: skippedDisabled,
       pendingPairs: pendingPairs,
@@ -119,6 +132,7 @@ class PushRunner {
       budgetExhaustedPairs: budgetExhaustedPairs,
       batches: batches,
       targetLangs: targetLangs.toList()..sort(),
+      carried: carried,
     );
     for (var i = startBatch * _maxUnitsPerBatch;
         i < units.length; i += _maxUnitsPerBatch) {
@@ -142,9 +156,14 @@ class PushRunner {
       available = r.availableCredits;
       needing += r.unitsNeedingTranslation;
       if (r.wouldExceedKeyCap) wouldExceedKeyCap = true;
+      if (r.keyLimit != null && r.liveKeys != null) {
+        keyLimit = r.keyLimit;
+        liveKeys = r.liveKeys;
+      }
       skippedGated += r.skippedGated;
       skippedDisabled += r.skippedDisabled;
       for (final u in r.units) {
+        if (u.outcome == 'created' && u.token != null) created.add(u.token!);
         pendingPairs += u.pending.length;
         for (final lang in u.exhausted) {
           exhaustedPairs.add(ExhaustedPair(u.key ?? '(unnamed key)', lang));
@@ -152,6 +171,13 @@ class PushRunner {
         for (final lang in u.budgetExhausted) {
           budgetExhaustedPairs.add(
               ExhaustedPair(u.key ?? '(unnamed key)', lang));
+        }
+      }
+      // The answer lists one unit per unit sent, in the order sent; anything
+      // else names no unit's outcome, so no old text counts as retired.
+      if (r.units.length == batch.length) {
+        for (final (j, unit) in batch.indexed) {
+          if (r.units[j].outcome == 'carriedOver') carried.add(unit);
         }
       }
       if (r.trackingToken != null) tokens.add(r.trackingToken!);
@@ -175,19 +201,21 @@ class PushRunner {
 
   /// Rebuilds the lockfile from the scan, keeping previously-registered orphans
   /// unless [prune] is set (translations on the backend are never touched).
-  /// The `previousSource` of each unit in [sent] goes either way: the backend
-  /// carried its key over and retired that text, which kept here would read as
-  /// an orphan and stop the next edit in its ctx from pairing (#3125).
+  /// The `previousSource` of each unit in [carried] goes either way: the
+  /// backend carried its key over and retired that text, which kept here would
+  /// read as an orphan and stop the next edit in its ctx from pairing (#3125).
+  /// Any other edit keeps its old text: on `matched` or `contended` the server
+  /// still holds it live, and no other answer says it was retired (#3160).
   void writeLock(
     File file,
     String project,
     Lockfile previous,
     ExtractionResult extraction,
     bool prune, {
-    required List<TranslateUnit> sent,
+    required List<TranslateUnit> carried,
   }) {
     final retired = {
-      for (final u in sent)
+      for (final u in carried)
         if (u.previousSource case final source?)
           LockUnit(source: source, ctx: u.previousCtx).identity,
     };
@@ -220,6 +248,7 @@ class PushResult {
     this.budgetExhaustedPairs = const [],
     this.batches = const [],
     this.targetLangs = const [],
+    this.carried = const [],
   });
 
   final int estimatedCredits;
@@ -236,7 +265,8 @@ class PushResult {
   final int unitsNeedingTranslation;
   final List<String> trackingTokens;
 
-  /// Dry-run only: any batch would push the project past its plan key cap.
+  /// Dry-run only: the push would pass the project's plan key cap, in one
+  /// batch or across all of them.
   final bool wouldExceedKeyCap;
 
   /// Keys the source-verify hard gate skipped (source not verified) — their
@@ -272,6 +302,10 @@ class PushResult {
 
   /// The languages the server resolved, across every batch.
   final List<String> targetLangs;
+
+  /// The units sent whose answer was `carriedOver`: the server moved each one's
+  /// key to the new text and retired its `previousSource`.
+  final List<TranslateUnit> carried;
 
   /// The operation manifest (agent-native section 6.1), or null when a batch
   /// came back without its hash (a server that predates operations).
@@ -410,6 +444,7 @@ Map<String, Object?>? publishedJson(PublishOutcome? outcome) => outcome == null
         'key_count': outcome.keyCount,
         'unchanged': outcome.unchanged,
         'refused': refusedJson(outcome),
+        ...outcome.jobJson,
       };
 
 /// What the ICU and markup gates kept out of the version: both lists AND both

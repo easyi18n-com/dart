@@ -5,29 +5,67 @@ library;
 
 import '../i18n/text_hash.dart' show kMessageTokenAlgoVersion;
 
+/// One range of a bundle's bytes at its own immutable URL, in a `schema=2`
+/// manifest (`publish-versioning.md` §12.9).
+class ManifestPart {
+  const ManifestPart({
+    required this.url,
+    required this.sha256,
+    required this.bytes,
+  });
+
+  final String url;
+  final String sha256;
+  final int bytes;
+
+  factory ManifestPart.fromJson(Map<String, dynamic> json) => ManifestPart(
+        url: json['url'] as String,
+        sha256: json['sha256'] as String,
+        bytes: json['bytes'] as int,
+      );
+
+  Map<String, dynamic> toJson() => {'url': url, 'sha256': sha256, 'bytes': bytes};
+}
+
 /// One locale entry in a [Manifest]: the join between the editorial version
 /// (CalVer, [version]) and the delivery artifact ([bundleHash] → immutable URL).
+/// A `schema=2` manifest adds the bundle's [bytes] and its [parts]; a manifest
+/// without them is downloaded whole from [url].
 class ManifestLocale {
   const ManifestLocale({
     required this.version,
     required this.bundleHash,
     required this.url,
+    this.bytes,
+    this.parts,
   });
 
   final String version;
   final String bundleHash;
   final String url;
+  final int? bytes;
+  final List<ManifestPart>? parts;
 
   factory ManifestLocale.fromJson(Map<String, dynamic> json) => ManifestLocale(
         version: json['version'] as String,
         bundleHash: json['bundleHash'] as String,
         url: json['url'] as String,
+        bytes: json['bytes'] as int?,
+        parts: switch (json['parts']) {
+          final List parts => [
+              for (final p in parts)
+                ManifestPart.fromJson((p as Map).cast<String, dynamic>()),
+            ],
+          _ => null,
+        },
       );
 
   Map<String, dynamic> toJson() => {
         'version': version,
         'bundleHash': bundleHash,
         'url': url,
+        'bytes': ?bytes,
+        if (parts case final parts?) 'parts': [for (final p in parts) p.toJson()],
       };
 }
 

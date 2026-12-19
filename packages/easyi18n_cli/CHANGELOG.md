@@ -1,5 +1,85 @@
 # Changelog
 
+## 1.5.0
+
+- `push --publish` and `sync` follow a publish the server runs as a job.
+  The server answers 202 when a publish outlives its wait, and 1.4.0
+  stopped there with `Publish failed: HTTP 202` while the publish went on.
+  The CLI now reads the job every `Retry-After`, prints its progress, and
+  ends with the version, or with the job's refusal or failure and its exit
+  code. It waits up to 30 minutes; past that, or on Ctrl-C, it names the
+  job, says it goes on, and exits 1 (130 on Ctrl-C). A version the server
+  published but does not serve (`served: false`, after a rollback or
+  another publish that ended first) and a language over 32 MiB that an
+  older SDK does not load are warnings, not failures. `--json` carries
+  `publish_job_id`, `served`, `reason`, `locales_changed`,
+  `segments_reused`, `bytes_new` and `sdk_limited_locales`.
+  `publish_job_id` is null when the server answered with the version within
+  its own wait, and the other six when its answer does not carry them, as
+  for a publish that did not run as a job. Every publish sends an
+  `Idempotency-Key`, the same on the replay of a `contended` answer, the MCP
+  `publish` tool's too. A publish whose answer is lost on the wire is
+  still not sent again, and the error now says it may have started.
+
+- The MCP `publish` tool follows a publish the server runs as a job. 1.4.0
+  answered the 202 with `Publish failed: HTTP 202`. The tool now waits up
+  to 45 s, under the 60 s a client gives a call, then answers
+  `state: publishing` with a `publish_job_id`; `publish {publish_job_id}`
+  resumes the wait and sends no new publish. A job that fails answers
+  `publish_failed` with the server's correlation id, and a resumed call
+  that reads no answer in time answers `publish_read_timeout`. The result
+  carries the seven job fields of `--json` and says when the version is not
+  served or a language is over 32 MiB. A publish whose answer is lost, or
+  that a gateway cuts with a 5xx, is no longer marked retryable: the
+  publish may have gone through, and the error says to call `status` first.
+
+- `push --dry-run`, `push` and the MCP `push_preview`, `authorize`, `push`
+  and `fill_status` tools judge the plan's key limit across all the batches
+  of a push. Each batch of 500 used to be checked alone against the same
+  live keys, so a push of 2,410 new strings on a Free project previewed as
+  accepted, and the real push registered 2,000 keys before the server
+  refused the fifth batch with `plan_limit`. They now count the distinct
+  keys the batches would create and refuse before any real request:
+  `push --dry-run` exits 1 with the key-limit warning, `push` exits 1
+  without registering anything, and the MCP tools answer `plan_limit`.
+  Against a server that predates the count, each batch is still checked
+  alone.
+
+- A `push` without `--prune`, from the CLI or the MCP `push` tool, drops the
+  old text of an edit from `easyi18n.lock` only when the server answers that
+  it moved the key to the new text (`carriedOver`). 1.4.0 dropped it for every
+  edit it sent, so when the new text was already a live key (`matched`) or the
+  write stayed contended, the old text was still a live key on the server but
+  `extract` no longer reported it as an orphan and `--fail-on-orphans` passed.
+  An MCP `push` that resumes an earlier call keeps the old text of the edits
+  that call sent. `push --prune` drops it as before.
+
+- `pull`, the last step of `sync` and the MCP `pull` tool keep a file that
+  already says what the pull serves as it is, byte for byte. 1.4.0 wrote
+  every file it pulled, so two pulls of one version changed the
+  `@@last_modified` stamp of every ARB file, a publish that changed one
+  language rewrote the others, and a reformatted file went back to the
+  server's layout. A file with other content is written as before, a file
+  changed since the last pull still stops it, and `pull --force` replaces
+  that file and keeps the rest. `--json` still lists every file of the
+  version under `files_written`. A String Catalog is merged as before.
+
+- The MCP `authorize {operation_id}` tool answers what it read when its
+  read of the approval starts just before the 10 minutes it waits for the
+  human run out. 1.4.0 cut that read at the 10 minutes, though the server
+  answered in time, and returned `approval_read_timeout`, so the agent made
+  one call more and could report a read failure that did not happen. The
+  first read of each call now has the call's 45 s, and
+  `approval_read_timeout` is left for a read that takes longer than that.
+
+- The package accepts analyzer 14 as well as 13, so a Flutter app on
+  freezed 4.0.2 or later, or on build_runner 2.16.2 or later, can add it as
+  a dev_dependency. 1.4.0 asked for analyzer 13, and
+  `dart pub add dev:easyi18n_cli` failed with `version solving failed` next
+  to those generators. An app on freezed 3, whose releases need an analyzer
+  older than 13, still cannot: the README now says to install the CLI
+  globally there, at a fixed version.
+
 ## 1.4.0
 
 - Text a user reads no longer has an em dash: the terminal output of

@@ -2,7 +2,7 @@ name: easyi18n
 description: >-
   Runtime SDK for easyi18n: resolve UI strings with source-as-key tr(), with an
   offline floor (baked assets) and live hot-update from a delivery manifest/CDN.
-version: 1.0.2
+version: 1.1.0
 repository: https://github.com/easyi18n-com/dart
 issue_tracker: https://github.com/easyi18n-com/dart/issues
 topics:

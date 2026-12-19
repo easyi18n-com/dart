@@ -20,7 +20,9 @@
 import 'dart:io';
 
 /// (source relative to core root) → (dest relative to this package root).
-const _files = <String, String>{
+/// `test/sync_contract_test.dart` pins every pair (#3006): dropping an entry
+/// here would stop `--check` gating that copy, so it turns that test red.
+const syncedFiles = <String, String>{
   'test/i18n/contract_vectors.json': 'test/contract_vectors.json',
   // The Xcode JSON writer, synced as SOURCE (it imports nothing, so the same
   // bytes compile in both packages) — the export and the CLI's merge have to
@@ -42,7 +44,7 @@ void main(List<String> args) {
   final check = args.contains('--check');
   final drifted = <String>[];
 
-  for (final entry in _files.entries) {
+  for (final entry in syncedFiles.entries) {
     final src = File('$_coreRoot/${entry.key}');
     final dst = File(entry.value);
     if (!src.existsSync()) {

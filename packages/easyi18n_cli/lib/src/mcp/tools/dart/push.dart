@@ -162,9 +162,11 @@ Future<CallToolResult> _send(
     return unresolvedRequest('push', attempt);
   }
   final scan = preview.scan;
+  // A resumed call has no answer for the batches an earlier call sent: their
+  // edits keep the old text.
   const PushRunner().writeLock(
       scan.lockFile, projectId, scan.lock, scan.extraction, prune,
-      sent: scan.units);
+      carried: pushed.carried);
   return _pushed(preview,
       pushed: pushed,
       lockfileWritten: true,
